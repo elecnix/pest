@@ -3,6 +3,7 @@ mod dbus;
 mod http;
 mod journal;
 mod json;
+mod mcp;
 mod peers;
 mod tls;
 mod provider;
@@ -27,12 +28,13 @@ use journal::{Journal, Kind, Reader};
 use provider::Api;
 use session::{Meta, Store};
 use shard::{Command, Mailbox, Shard};
-use state::{Fold, Record, Step};
+use state::Step;
 
 const USAGE: &str = "usage:
   rattle-agent serve  --state DIR [--shards N]
   rattle-agent new    --state DIR --name NAME --api responses|messages --model MODEL --base-url URL
-                      [--stream true|false] [--cwd DIR] [--description TEXT] [--count N] [PROMPT]
+                      [--stream true|false] [--cwd DIR] [--description TEXT] [--count N]
+                      [--mcp-config FILE] [PROMPT]
   rattle-agent prompt --state DIR SESSION TEXT
   rattle-agent deliver --state DIR --from ADDRESS SESSION TEXT
   rattle-agent wait   --state DIR SESSION [--timeout SECONDS]
@@ -145,6 +147,17 @@ fn new(store: &Store, options: &Options) -> io::Result<()> {
     let api = Api::parse(&options.need("api")).unwrap_or_else(|| fail("--api is responses or messages"));
     let cwd = options.get("cwd").map(str::to_string).unwrap_or_else(|| std::env::current_dir().unwrap().to_string_lossy().into_owned());
     let count: usize = options.get("count").and_then(|c| c.parse().ok()).unwrap_or(1);
+    let cwd_path = fs::canonicalize(&cwd)?;
+    // The servers' tools, listed once for every session that this command creates.
+    let mcp = match options.get("mcp-config") {
+        Some(path) => {
+            let config = json::parse(&fs::read(path)?).map_err(|e| io::Error::other(format!("{path}: {e}")))?;
+            let servers = mcp::servers(&config).map_err(|e| io::Error::other(format!("{path}: {e}")))?;
+            let tools = mcp::list_tools(&servers, &cwd_path, &store.root.join("mcp-setup.log")).map_err(io::Error::other)?;
+            Some((mcp::setup_json(&config, &tools), tools))
+        }
+        None => None,
+    };
     for i in 0..count {
     let name = if count == 1 { options.need("name") } else { format!("{}-{i}", options.need("name")) };
     let meta = Meta {
@@ -158,7 +171,7 @@ fn new(store: &Store, options: &Options) -> io::Result<()> {
         cwd: fs::canonicalize(&cwd)?.to_string_lossy().into_owned(),
         parent: String::new(),
     };
-    store.create(&meta, options.words.join(" ").as_bytes())?;
+    store.create_with(&meta, options.words.join(" ").as_bytes(), mcp.as_ref().map(|(setup, tools)| (setup.as_slice(), tools.as_slice())))?;
     println!("{}", meta.id);
     }
     Ok(())

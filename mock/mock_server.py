@@ -15,6 +15,7 @@ Content-Length). The model is a script, so a test knows what it answers:
 * "send: PEER\nTEXT" calls the send tool.
 * "peers: QUERY" calls the peer_search tool.
 * "spawn: NAME\nPROMPT" calls the spawn tool.
+* "call: TOOL\nJSON" calls any tool, such as an MCP server's, with those arguments.
 * A tool result gets the answer "tool said: " and the result.
 * Any other text gets the answer "echo: " and the text.
 
@@ -51,6 +52,9 @@ def decide(last_kind, last_text):
     """The script: what the model answers to the last input item."""
     if last_kind == "tool_result":
         return ("text", "tool said: " + last_text)
+    if last_text.startswith("call: "):
+        head, _, tail = last_text[len("call: "):].partition("\n")
+        return ("tool", head.strip(), json.loads(tail or "{}"))
     for prefix, (first, second) in TOOLS.items():
         tag = prefix + ": "
         if last_text.startswith(tag):

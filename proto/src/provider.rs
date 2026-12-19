@@ -105,9 +105,8 @@ fn schema(tool: &Tool) -> Value {
     obj(vec![("type", text("object")), ("properties", Value::Object(properties)), ("required", Value::List(required))])
 }
 
-fn tools(api: Api) -> Value {
-    Value::List(
-        TOOLS
+fn tools(api: Api, extra: &[crate::mcp::Tool]) -> Value {
+    let mut list: Vec<Value> = TOOLS
             .iter()
             .map(|tool| match api {
                 Api::Responses => obj(vec![
@@ -122,18 +121,20 @@ fn tools(api: Api) -> Value {
                     ("input_schema", schema(tool)),
                 ]),
             })
-            .collect(),
-    )
+            .collect();
+    list.extend(extra.iter().map(|tool| crate::mcp::definition(tool, api)));
+    Value::List(list)
 }
 
 /// The request's bytes before the first item. They end in the `[` of the item list.
-pub fn prefix(api: Api, model: &str, stream: bool) -> Vec<u8> {
+/// `extra` are the tools of the session's MCP servers.
+pub fn prefix(api: Api, model: &str, stream: bool, extra: &[crate::mcp::Tool]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(b"{\"model\":");
     json::escape_into(&mut out, model);
     out.extend_from_slice(if stream { b",\"stream\":true" } else { b",\"stream\":false" });
     out.extend_from_slice(b",\"tools\":");
-    json::write_into(&mut out, &tools(api));
+    json::write_into(&mut out, &tools(api, extra));
     match api {
         Api::Responses => {
             out.extend_from_slice(b",\"instructions\":");

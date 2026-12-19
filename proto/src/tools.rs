@@ -69,6 +69,26 @@ pub fn find_call(journal: &Journal, api: Api, call: u16, buffers: &mut Buffers) 
 }
 
 /// Streams the text of one argument, or its raw JSON in `Mode::Raw`. Gives whether the argument is present.
+/// The whole arguments object of a call, as JSON text, of at most `limit` bytes.
+pub fn arguments_json(journal: &Journal, api: Api, call: &CallRef, limit: usize, buffers: &mut Buffers) -> Result<Vec<u8>, String> {
+    let source = answer_source(journal, api, &call.answer);
+    let (path, mode) = match api {
+        Api::Messages => (element_path(api, call.element, &[Seg::Key("input")]), Mode::Raw),
+        Api::Responses => (element_path(api, call.element, &[Seg::Key("arguments")]), Mode::Text),
+    };
+    let mut out = Vec::new();
+    scan(source, &path, mode, &mut buffers.scan, &mut |h| {
+        if let Hit::Piece(p) = h {
+            if out.len() + p.len() > limit {
+                return Err(format!("the arguments are longer than {limit} bytes"));
+            }
+            out.extend_from_slice(p);
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
 pub fn argument(journal: &Journal, api: Api, call: &CallRef, field: &str, mode: Mode, buffers: &mut Buffers, sink: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<bool, String> {
     let source = answer_source(journal, api, &call.answer);
     let inner_path = [Seg::Key(field)];
@@ -350,6 +370,8 @@ pub enum Job {
     Search { query: String, lines: Vec<String>, matched: usize, name: String, cwd: String },
     SendPi { to: String, id: String, text: String, name: String, cwd: String },
     SendClaude { to: String, id: String, text: String },
+    /// A tool of one of the session's MCP servers.
+    Mcp { session: PathBuf, cwd: PathBuf, server: crate::mcp::Server, tool: String, arguments: crate::json::Value },
 }
 
 impl Job {
@@ -391,6 +413,7 @@ impl Job {
                 peers::claude_send(&places, &to, &id, &text).map_err(|e| e.to_string())?;
                 Ok(format!("sent to claude:{to}"))
             }
+            Job::Mcp { session, cwd, server, tool, arguments } => crate::mcp::call(&session, &server, &cwd, &tool, arguments),
         }
     }
 }
@@ -399,6 +422,15 @@ impl Job {
 pub fn job(store: &Store, meta: &Meta, journal: &Journal, call: &CallRef, buffers: &mut Buffers) -> Option<Result<Job, String>> {
     let name = format!("pest:{}", meta.name);
     match call.name.as_str() {
+        name if name.starts_with("mcp__") => Some((|| {
+            let dir = store.dir(&meta.id);
+            let (servers, tools) = crate::mcp::read_setup(&dir)?.ok_or("this session has no MCP servers")?;
+            let tool = tools.into_iter().find(|t| t.exposed() == name).ok_or_else(|| format!("there is no tool named {name}"))?;
+            let server = servers.into_iter().find(|s| s.name == tool.server).ok_or_else(|| format!("there is no server named {}", tool.server))?;
+            let raw = arguments_json(journal, meta.api, call, 900 << 10, buffers)?;
+            let arguments = if raw.trim_ascii().is_empty() { crate::json::obj(vec![]) } else { crate::json::parse(&raw).map_err(|e| format!("the arguments are not JSON: {e}"))? };
+            Ok(Job::Mcp { session: dir, cwd: PathBuf::from(&meta.cwd), server, tool: tool.name, arguments })
+        })()),
         "peer_search" => Some((|| {
             let query = argument_text(journal, meta.api, call, "query", 1 << 10, buffers)?.unwrap_or_default().to_lowercase();
             let (lines, matched) = pest_peers(store, meta, &query)?;
