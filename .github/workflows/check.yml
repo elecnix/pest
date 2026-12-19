@@ -1,0 +1,37 @@
+name: check
+
+on:
+  pull_request:
+    paths: ["proto/**", "**/*.md", ".vale.ini", ".github/workflows/check.yml"]
+  push:
+    branches: [main]
+    paths: ["proto/**", "**/*.md", ".vale.ini", ".github/workflows/check.yml"]
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the agent
+        working-directory: proto
+        run: cargo test --release
+
+  prose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Vale
+        run: |
+          curl -fsSL https://github.com/errata-ai/vale/releases/download/v3.20.0/vale_3.20.0_Linux_64-bit.tar.gz | tar -xz -C "$RUNNER_TEMP" vale
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Check the prose
+        run: |
+          vale --no-global sync
+          vale --no-global --minAlertLevel=warning README.md DESIGN.md

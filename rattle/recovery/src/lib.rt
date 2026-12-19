@@ -1,0 +1,156 @@
+#![targets("x86_64-linux")]
+
+//! What a session does next, read from its journal alone. Recovery runs this fold over the records that count,
+//! and its contracts say that it is the fold of `specs/Lib.antt`, about which `proofs/Protocol.antt` proves the
+//! protocol's invariants.
+
+use core::marker::Model;
+
+/// What the fold needs of a record: its kind and its first numbers.
+#[derive(Clone, Copy)]
+pub enum Record {
+    Input,
+    Asked(u32),
+    Answer(u32, u16),
+    Started(u16),
+    Finished(u16),
+    Failed(u32),
+    Reported(u32),
+}
+
+#[derive(Clone, Copy)]
+pub enum Step {
+    /// Nothing to do until a message comes.
+    Idle,
+    /// Send the request for this turn. The flag says that its `Asked` record is already written.
+    Ask(u64, bool),
+    /// Run this call of the last answer. The flag says that its `Started` record is already written.
+    Run(u32, u32, bool),
+    /// Tell the parent session how this turn ended.
+    Report(u32),
+}
+
+#[derive(Clone, Copy)]
+pub struct Fold {
+    asking: bool,
+    asked_turn: u32,
+    answered: bool,
+    answer_turn: u32,
+    calls: u32,
+    next_call: u32,
+    has_started: bool,
+    started_call: u32,
+    needs_answer: bool,
+    last_turn: u32,
+    unreported: bool,
+    unreported_turn: u32,
+}
+
+impl Model for Fold {
+    ghost Value = { specs.State };
+    ghost Fold = { λ asking asked_turn answered answer_turn calls next_call has_started started_call needs_answer last_turn unreported unreported_turn. specs.make asking asked_turn answered answer_turn calls next_call has_started started_call needs_answer last_turn unreported unreported_turn };
+    ghost any = { specs.empty };
+}
+
+#[total]
+fn larger(a: u32, b: u32) -> u32
+    ensures { result ≡ specs.max a b }
+{
+    if a <= b { b } else { a }
+}
+
+impl Fold {
+    #[total]
+    pub fn new() -> Fold
+        ensures { result ≡ specs.empty }
+    {
+        Fold {
+            asking: false, asked_turn: 0, answered: false, answer_turn: 0, calls: 0, next_call: 0,
+            has_started: false, started_call: 0, needs_answer: false, last_turn: 0, unreported: false,
+            unreported_turn: 0,
+        }
+    }
+
+    #[total]
+    pub fn add(&mut self, entry: Record)
+        ensures { self.new ≡ specs.add self.old entry }
+    {
+        match entry {
+            Record::Input => self.needs_answer = true,
+            Record::Asked(turn) => {
+                self.asking = true;
+                self.asked_turn = turn;
+                self.needs_answer = false;
+                self.last_turn = larger(self.last_turn, turn);
+            }
+            Record::Answer(turn, calls) => {
+                self.asking = false;
+                self.answered = true;
+                self.answer_turn = turn;
+                self.calls = calls as u32;
+                self.next_call = 0;
+                self.has_started = false;
+                self.last_turn = larger(self.last_turn, turn);
+                if calls == 0 {
+                    self.unreported = true;
+                    self.unreported_turn = turn;
+                }
+            }
+            Record::Started(call) => {
+                self.has_started = true;
+                self.started_call = call as u32;
+            }
+            Record::Finished(call) => {
+                self.next_call = call as u32 + 1;
+                self.has_started = false;
+                if self.answered && self.calls <= call as u32 + 1 {
+                    self.needs_answer = true;
+                }
+            }
+            Record::Failed(turn) => {
+                self.asking = false;
+                self.needs_answer = false;
+                self.last_turn = larger(self.last_turn, turn);
+                self.unreported = true;
+                self.unreported_turn = turn;
+            }
+            Record::Reported(turn) => {
+                if self.unreported && self.unreported_turn == turn {
+                    self.unreported = false;
+                }
+            }
+        }
+    }
+
+    #[total]
+    pub fn step(&self, has_parent: bool) -> Step
+        ensures { result ≡ specs.step has_parent self.now }
+    {
+        if self.asking {
+            return Step::Ask(self.asked_turn as u64, true);
+        }
+        if self.answered && self.next_call < self.calls {
+            return Step::Run(self.answer_turn, self.next_call, self.has_started && self.started_call == self.next_call);
+        }
+        if self.unreported && has_parent {
+            return Step::Report(self.unreported_turn);
+        }
+        if self.needs_answer {
+            return Step::Ask(self.last_turn as u64 + 1, false);
+        }
+        Step::Idle
+    }
+
+    /// Whether a new message may be read now: no request is waiting and no call is left.
+    #[total]
+    pub fn may_read_inbox(&self, has_parent: bool) -> bool
+        ensures { result ≡ specs.may_read has_parent self.now }
+    {
+        match self.step(has_parent) {
+            Step::Idle => true,
+            Step::Ask(_, again) => !again,
+            Step::Run(_, _, _) => false,
+            Step::Report(_) => false,
+        }
+    }
+}

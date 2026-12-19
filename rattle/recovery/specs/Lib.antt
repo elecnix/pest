@@ -1,0 +1,71 @@
+-- The model of recovery: what the fold keeps, how each record changes it, and the step that it names.
+-- proofs/Protocol.antt proves the protocol's invariants about it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true, not, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+from Rattle.recovery.types use Record, Step, Input, Asked, Answer, Started, Finished, Failed, Reported, Idle, Ask, Run, Report
+
+pub record State : Type 0 where
+  pub asking : Bool
+  pub asked_turn : ℕ
+  pub answered : Bool
+  pub answer_turn : ℕ
+  pub calls : ℕ
+  pub next_call : ℕ
+  pub has_started : Bool
+  pub started_call : ℕ
+  pub needs_answer : Bool
+  pub last_turn : ℕ
+  pub unreported : Bool
+  pub unreported_turn : ℕ
+
+abbrev pub make : Bool → ℕ → Bool → ℕ → ℕ → ℕ → Bool → ℕ → Bool → ℕ → Bool → ℕ → State
+make a b c d e f g h i j k l = record {
+  asking = a; asked_turn = b; answered = c; answer_turn = d; calls = e; next_call = f; has_started = g;
+  started_call = h; needs_answer = i; last_turn = j; unreported = k; unreported_turn = l }
+
+abbrev pub max : ℕ → ℕ → ℕ
+max a b = cond (leb a b) b a
+
+abbrev pub empty : State
+empty = make false 0 false 0 0 0 false 0 false 0 false 0
+
+abbrev pub add : State → Record → State
+add s Input = record s { needs_answer = true }
+add s (Asked t) = record s { asking = true; asked_turn = t; needs_answer = false; last_turn = max s.last_turn t }
+add s (Answer t n) = record s {
+  asking = false; answered = true; answer_turn = t; calls = n; next_call = 0; has_started = false;
+  last_turn = max s.last_turn t; unreported = cond (eqb n 0) true s.unreported;
+  unreported_turn = cond (eqb n 0) t s.unreported_turn }
+add s (Started c) = record s { has_started = true; started_call = c }
+add s (Finished c) = record s {
+  next_call = suc c; has_started = false;
+  needs_answer = cond (s.answered && leb s.calls (suc c)) true s.needs_answer }
+add s (Failed t) = record s {
+  asking = false; needs_answer = false; last_turn = max s.last_turn t; unreported = true; unreported_turn = t }
+add s (Reported t) = record s { unreported = cond (s.unreported && eqb s.unreported_turn t) false s.unreported }
+
+-- A journal is a list of records, newest first.
+abbrev pub fold : List Record → State
+fold [] = empty
+fold (r ∷ rest) = add (fold rest) r
+
+abbrev pub step : Bool → State → Step
+step parent s =
+  cond s.asking (Ask s.asked_turn true)
+    (cond (s.answered && ltb s.next_call s.calls)
+      (Run s.answer_turn s.next_call (s.has_started && eqb s.started_call s.next_call))
+      (cond (s.unreported && parent) (Report s.unreported_turn)
+        (cond s.needs_answer (Ask (suc s.last_turn) false) Idle)))
+
+abbrev pub may_read_step : Step → Bool
+may_read_step Idle = true
+may_read_step (Ask t again) = not again
+may_read_step (Run t c again) = false
+may_read_step (Report t) = false
+
+abbrev pub may_read : Bool → State → Bool
+may_read parent s = may_read_step (step parent s)

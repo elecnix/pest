@@ -1,0 +1,179 @@
+-- A journal cut at any byte reads back as a prefix of the records written, with any checksum function and any
+-- set of known kinds; src/lib.rt is proved to be this reader with CRC-32C.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, ltb
+from native.Nat use div-add-mod, div-div-eq-div-mul
+from native.List use take-nil, drop, length, lengths, take, take-append, drop-append, take-length, drop-length,
+  take-append_of_le, take_left, drop_left, drop-drop, take_of_length-le
+from std.List use append_assoc
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.framing.specs use word4, word, Rec, Valid, encode, encode_all, decode_one, continue, decode, crc32c
+
+pub word_round : (n : ℕ) → n < 4294967296 → word (word4 n) ≡ n
+unfolding word4
+word_round n h =
+  let a = div-add-mod n 256 in
+  let b = div-add-mod (n / 256) 256 in
+  let c = div-add-mod (n / 65536) 256 in
+  let d = div-add-mod (n / 16777216) 256 in
+  let e : n / 256 / 256 ≡ n / 65536 = div-div-eq-div-mul n 256 256 in
+  let f : n / 65536 / 256 ≡ n / 16777216 = div-div-eq-div-mul n 65536 256 in
+  let g : n / 16777216 / 256 ≡ 0 = rw (div-div-eq-div-mul n 16777216 256) (omega) in
+  omega
+
+pub word4_length : (n : ℕ) → length (word4 n) ≡ 4
+unfolding word4
+word4_length n = refl
+
+pub front4 : (n : ℕ) (s : List ℕ) → take 4 (word4 n ++ s) ≡ word4 n
+front4 n s = rw (word4_length n) at (take_left (word4 n) s)
+
+pub back4 : (n : ℕ) (s : List ℕ) → drop 4 (word4 n ++ s) ≡ s
+back4 n s = rw (word4_length n) at (drop_left (word4 n) s)
+
+-- What the reader does with three header words and the rest.
+pub shape : (known : ℕ → Bool) (crc : List ℕ → ℕ) (a k c : ℕ) (rest : List ℕ)
+  → a < 4294967296 → k < 4294967296 → c < 4294967296
+  → decode_one known crc (word4 a ++ (word4 k ++ (word4 c ++ rest)))
+    ≡ cond (known k)
+        (cond (ltb (length rest) a) none
+          (cond (eqb c (crc (word4 k ++ take a rest)))
+            (some (record { kind = k; payload = take a rest }, drop a rest)) none))
+        none
+unfolding decode_one
+shape known crc a k c rest ha hk hc =
+  let b = word4 a ++ (word4 k ++ (word4 c ++ rest)) in
+  let d4 : drop 4 b ≡ word4 k ++ (word4 c ++ rest) = back4 a (word4 k ++ (word4 c ++ rest)) in
+  let d8 : drop 8 b ≡ word4 c ++ rest = sym (drop-drop 4 4 b) ∙ ap (drop 4) d4 ∙ back4 k (word4 c ++ rest) in
+  let d12 : drop 12 b ≡ rest = sym (drop-drop 4 8 b) ∙ ap (drop 4) d8 ∙ back4 c rest in
+  let len : length b ≡ 12 + length rest = omega (lengths, word4_length a, word4_length k, word4_length c) in
+  let t0 : take 4 b ≡ word4 a = front4 a (word4 k ++ (word4 c ++ rest)) in
+  let t4 : take 4 (drop 4 b) ≡ word4 k = rw d4 (front4 k (word4 c ++ rest)) in
+  let t8 : take 4 (drop 8 b) ≡ word4 c = rw d8 (front4 c rest) in
+  let big : ltb (length b) 12 ≡ false = rw len (grind) in
+  rw (big, t0, t4, t8, d12, word_round a ha, word_round k hk, word_round c hc) refl
+
+pub encode_length : (crc : List ℕ → ℕ) (r : Rec) → length (encode crc r) ≡ 12 + length r.payload
+unfolding encode
+encode_length crc r = omega (lengths, word4_length (length r.payload), word4_length r.kind,
+  word4_length (crc (word4 r.kind ++ r.payload)))
+
+pub encode_split : (crc : List ℕ → ℕ) (r : Rec) (t : List ℕ)
+  → encode crc r ++ t ≡ word4 (length r.payload) ++ (word4 r.kind ++ (word4 (crc (word4 r.kind ++ r.payload)) ++ (r.payload ++ t)))
+unfolding encode
+encode_split crc r t = simp append_assoc
+
+-- A whole record reads back as itself, and leaves what follows it.
+pub decode_whole : (known : ℕ → Bool) (crc : List ℕ → ℕ) (r : Rec) (t : List ℕ) → Valid known crc r
+  → decode_one known crc (encode crc r ++ t) ≡ some (r, t)
+decode_whole known crc r t v =
+  let c = crc (word4 r.kind ++ r.payload) in
+  let s = shape known crc (length r.payload) r.kind c (r.payload ++ t) v.2 v.1 v.3 in
+  let fits : ltb (length (r.payload ++ t)) (length r.payload) ≡ false = grind (lengths) in
+  rw (encode_split crc r t, s, v.0, fits, take_left r.payload t, drop_left r.payload t) (grind)
+
+pub take_over : (k : ℕ) (s t : List ℕ) → length s ≤ k → take k (s ++ t) ≡ s ++ take (k - length s) t
+take_over k s t h = rw (take_of_length-le s h) at (take-append k s t)
+
+pub encode_parts : (crc : List ℕ → ℕ) (r : Rec)
+  → encode crc r ≡ word4 (length r.payload) ++ (word4 r.kind ++ (word4 (crc (word4 r.kind ++ r.payload)) ++ r.payload))
+unfolding encode
+encode_parts crc r = simp append_assoc
+
+pub cut_long : (known : ℕ → Bool) (crc : List ℕ → ℕ) (r : Rec) (k : ℕ) → Valid known crc r → k < length (encode crc r) → 12 ≤ k
+  → decode_one known crc (take k (encode crc r)) ≡ none
+cut_long known crc r k v h long =
+  let n = length r.payload in
+  let c = crc (word4 r.kind ++ r.payload) in
+  let l1 = take_over k (word4 n) (word4 r.kind ++ (word4 c ++ r.payload)) (rw (word4_length n) (omega)) in
+  let l2 = take_over (k - length (word4 n)) (word4 r.kind) (word4 c ++ r.payload) (rw (word4_length n, word4_length r.kind) (omega)) in
+  let l3 = take_over (k - length (word4 n) - length (word4 r.kind)) (word4 c) r.payload
+    (rw (word4_length n, word4_length r.kind, word4_length c) (omega)) in
+  let j : k - length (word4 n) - length (word4 r.kind) - length (word4 c) ≡ k - 12 =
+    rw (word4_length n, word4_length r.kind, word4_length c) (omega) in
+  let cut : take k (encode crc r) ≡ word4 n ++ (word4 r.kind ++ (word4 c ++ take (k - 12) r.payload)) =
+    rw (encode_parts crc r, l1, l2, l3, j) refl in
+  let s = shape known crc n r.kind c (take (k - 12) r.payload) v.2 v.1 v.3 in
+  let shorter : ltb (length (take (k - 12) r.payload)) n ≡ true = grind (lengths, encode_length crc r) in
+  rw (cut, s, v.0, shorter) refl
+
+-- A record cut short reads back as nothing.
+pub decode_cut : (known : ℕ → Bool) (crc : List ℕ → ℕ) (r : Rec) (k : ℕ) → Valid known crc r → k < length (encode crc r)
+  → decode_one known crc (take k (encode crc r)) ≡ none
+unfolding decode_one
+decode_cut known crc r k v h =
+  let cases : (k < 12) ⊎ (12 ≤ k) = omega in
+  elim cases [
+    inl short ↦
+      let small : ltb (length (take k (encode crc r))) 12 ≡ true = grind (lengths, encode_length crc r) in
+      rw small refl
+  | inr long ↦ cut_long known crc r k v h long ]
+
+abbrev pub AllValid : (ℕ → Bool) → (List ℕ → ℕ) → List Rec → Type 0
+AllValid known crc [] = Unit {0}
+AllValid known crc (r ∷ rs) = Valid known crc r × AllValid known crc rs
+
+-- What is written reads back whole.
+pub read_whole : (known : ℕ → Bool) (crc : List ℕ → ℕ) (rs : List Rec) → AllValid known crc rs → decode known crc (length rs) (encode_all crc rs) ≡ rs
+read_whole known crc [] _ = refl
+read_whole known crc (r ∷ rs) v =
+  rw (decode_whole known crc r (encode_all crc rs) v.0, read_whole known crc rs v.1) refl
+
+-- Bytes that hold no record, however they are cut.
+abbrev pub Dead : (ℕ → Bool) → (List ℕ → ℕ) → List ℕ → Type 0
+Dead known crc t = (k : ℕ) → decode_one known crc (take k t) ≡ none
+
+pub nothing_dead : (known : ℕ → Bool) (crc : List ℕ → ℕ) → Dead known crc []
+unfolding decode_one
+nothing_dead known crc k = rw (take-nil k) refl
+
+-- A record being written has a zero header until it is finished, and no kind is 0.
+pub pending_dead : (known : ℕ → Bool) (crc : List ℕ → ℕ) (junk : List ℕ) → known 0 ≡ false
+  → Dead known crc (word4 0 ++ (word4 0 ++ (word4 0 ++ junk)))
+unfolding decode_one
+pending_dead known crc junk zero_unknown k =
+  let cases : (k < 12) ⊎ (12 ≤ k) = omega in
+  elim cases [
+    inl short ↦
+      let small : ltb (length (take k (word4 0 ++ (word4 0 ++ (word4 0 ++ junk))))) 12 ≡ true =
+        grind (lengths, word4_length 0) in
+      rw small refl
+  | inr long ↦
+      let l1 = take_over k (word4 0) (word4 0 ++ (word4 0 ++ junk)) (rw (word4_length 0) (omega)) in
+      let l2 = take_over (k - length (word4 0)) (word4 0) (word4 0 ++ junk) (rw (word4_length 0) (omega)) in
+      let l3 = take_over (k - length (word4 0) - length (word4 0)) (word4 0) junk (rw (word4_length 0) (omega)) in
+      let cut : take k (word4 0 ++ (word4 0 ++ (word4 0 ++ junk)))
+          ≡ word4 0 ++ (word4 0 ++ (word4 0 ++ take (k - length (word4 0) - length (word4 0) - length (word4 0)) junk)) =
+        rw (l1, l2, l3) refl in
+      rw (cut, shape known crc 0 0 0 _ (omega) (omega) (omega), zero_unknown) refl ]
+
+-- The journal on disk after a crash: the records written, a tail that holds none, and a cut at any byte. Read back
+-- with any number of tries left over, it gives the first j records, for some j.
+pub read_cut : (known : ℕ → Bool) (crc : List ℕ → ℕ) (rs : List Rec) (tail : List ℕ) (e k : ℕ)
+  → AllValid known crc rs → Dead known crc tail
+  → (j : ℕ) × (decode known crc (length rs + e) (take k (encode_all crc rs ++ tail)) ≡ take j rs)
+read_cut known crc [] tail zero k _ dead = (0, refl)
+read_cut known crc [] tail (suc e) k _ dead =
+  let fuel : length {A = Rec} [] + suc e ≡ suc e = omega in
+  (0, rw (fuel, dead k) refl)
+read_cut known crc (r ∷ rs) tail e k v dead =
+  let fuel : length (r ∷ rs) + e ≡ suc (length rs + e) = omega in
+  let bytes : encode_all crc (r ∷ rs) ++ tail ≡ encode crc r ++ (encode_all crc rs ++ tail) =
+    append_assoc (encode crc r) (encode_all crc rs) tail in
+  let cases : (k < length (encode crc r)) ⊎ (length (encode crc r) ≤ k) = omega in
+  elim cases [
+    inl inside ↦
+      let front : take k (encode crc r ++ (encode_all crc rs ++ tail)) ≡ take k (encode crc r) =
+        take-append_of_le k (encode crc r) _ (omega) in
+      (0, rw (fuel, bytes, front, decode_cut known crc r k v.0 inside) refl)
+  | inr past ↦
+      let after = read_cut known crc rs tail e (k - length (encode crc r)) v.1 dead in
+      let front : take k (encode crc r ++ (encode_all crc rs ++ tail))
+          ≡ encode crc r ++ take (k - length (encode crc r)) (encode_all crc rs ++ tail) =
+        take_over k (encode crc r) _ past in
+      (suc after.0, rw (fuel, bytes, front, decode_whole known crc r _ v.0, after.1) refl) ]

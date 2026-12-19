@@ -1,0 +1,91 @@
+#![targets("x86_64-linux")]
+
+//! The journal's framing: a header of three little-endian words, the payload's length, the kind and a CRC-32C of
+//! the kind's word and the payload, then the payload. The contracts say that these functions are the encoder and
+//! the reader of `specs/Lib.antt`, about which `proofs/Framing.antt` proves that a journal cut at any byte reads
+//! back as a prefix of what was written.
+
+/// The CRC-32C polynomial, reflected.
+const POLY: u32 = 0x82F63B78;
+
+#[total]
+pub fn crc_bit(c: u32) -> u32
+    ensures { result ≡ specs.crc_bit c }
+{
+    if c % 2 == 1 { (c / 2) ^ POLY } else { c / 2 }
+}
+
+#[total]
+pub fn crc_byte(c: u32, b: u8) -> u32
+    ensures { result ≡ specs.crc_byte c b }
+{
+    let mut x = c ^ (b as u32);
+    x = crc_bit(x);
+    x = crc_bit(x);
+    x = crc_bit(x);
+    x = crc_bit(x);
+    x = crc_bit(x);
+    x = crc_bit(x);
+    x = crc_bit(x);
+    crc_bit(x)
+}
+
+/// Runs the CRC's register over the bytes, from `seed`.
+#[total]
+pub fn crc_update(seed: u32, bytes: &[u8]) -> u32
+    ensures { result ≡ specs.crc_update seed bytes.now }
+{
+    let mut c = seed;
+    for &b in bytes {
+        c = crc_byte(c, b);
+    }
+    c
+}
+
+/// The little-endian word of four bytes.
+#[total]
+pub fn word(four: &[u8]) -> u32
+    requires { length four.now ≡ 4 }
+    ensures { result ≡ specs.word four.now }
+{
+    four[0] as u32 + 256 * (four[1] as u32 + 256 * (four[2] as u32 + 256 * (four[3] as u32)))
+}
+
+/// The four bytes of a little-endian word.
+#[total]
+pub fn word_bytes(n: u32) -> [u8; 4]
+    ensures { result ≡ specs.word4 n }
+{
+    [(n % 256) as u8, (n / 256 % 256) as u8, (n / 65536 % 256) as u8, (n / 16777216 % 256) as u8]
+}
+
+/// Whether a kind is one that the journal writes.
+#[total]
+pub fn known(kind: u32) -> bool
+    ensures { result ≡ specs.known kind }
+{
+    1 <= kind && kind <= 7
+}
+
+/// The kind and the payload's length of the record at the front of `bytes`, if it is whole, its kind is known and
+/// its checksum holds.
+#[total]
+pub fn record_at(bytes: &[u8]) -> Option<(u32, u32)>
+    ensures { result ≡ specs.front bytes.now }
+{
+    if bytes.len() < 12 {
+        return None;
+    }
+    let length = word(&bytes[0..4]);
+    let kind = word(&bytes[4..8]);
+    let stored = word(&bytes[8..12]);
+    if !known(kind) {
+        return None;
+    }
+    if bytes.len() - 12 < length as usize {
+        return None;
+    }
+    let end = 12 + length as usize;
+    let c = crc_update(crc_update(0xFFFFFFFF, &bytes[4..8]), &bytes[12..end]) ^ 0xFFFFFFFF;
+    if stored == c { Some((kind, length)) } else { None }
+}

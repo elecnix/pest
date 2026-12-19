@@ -1,0 +1,77 @@
+-- The journal's framing, and CRC-32C as the reader computes it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb, ltb
+from RattleGenerated.Prelude use bit_xor
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from RattleGenerated.Prelude use None, Some, Option as Maybe
+
+abbrev pub crc_bit : ℕ → ℕ
+crc_bit c = cond (eqb (c % 2) 1) (bit_xor (c / 2) 2197175160) (c / 2)
+
+abbrev pub crc_byte : ℕ → ℕ → ℕ
+crc_byte c b = crc_bit (crc_bit (crc_bit (crc_bit (crc_bit (crc_bit (crc_bit (crc_bit (bit_xor c b))))))))
+
+abbrev pub crc_update : ℕ → List ℕ → ℕ
+crc_update c [] = c
+crc_update c (b ∷ bs) = crc_update (crc_byte c b) bs
+
+abbrev pub crc32c : List ℕ → ℕ
+crc32c bytes = bit_xor (crc_update 4294967295 bytes) 4294967295
+
+abbrev pub known : ℕ → Bool
+known k = leb 1 k && leb k 7
+
+unfoldable pub word4 : ℕ → List ℕ
+word4 n = [ n % 256, n / 256 % 256, n / 65536 % 256, n / 16777216 % 256 ]
+
+abbrev pub word : List ℕ → ℕ
+word (a ∷ b ∷ c ∷ d ∷ rest) = a + 256 * (b + 256 * (c + 256 * d))
+word _ = 0
+
+pub record Rec : Type 0 where
+  pub kind : ℕ
+  pub payload : List ℕ
+
+abbrev pub Valid : (ℕ → Bool) → (List ℕ → ℕ) → Rec → Type 0
+Valid known crc r = (known r.kind ≡ true) × (r.kind < 4294967296) × (length r.payload < 4294967296) × (crc (word4 r.kind ++ r.payload) < 4294967296)
+
+unfoldable pub encode : (List ℕ → ℕ) → Rec → List ℕ
+encode crc r = word4 (length r.payload) ++ word4 r.kind ++ word4 (crc (word4 r.kind ++ r.payload)) ++ r.payload
+
+abbrev pub encode_all : (List ℕ → ℕ) → List Rec → List ℕ
+encode_all crc [] = []
+encode_all crc (r ∷ rs) = encode crc r ++ encode_all crc rs
+
+-- One record from the front of the bytes, and what follows it; none if the bytes are short or the checksum differs.
+unfoldable pub decode_one : (ℕ → Bool) → (List ℕ → ℕ) → List ℕ → Option (Rec × List ℕ)
+decode_one known crc b =
+  cond (ltb (length b) 12) none
+    (cond (known (word (take 4 (drop 4 b))))
+    (cond (ltb (length (drop 12 b)) (word (take 4 b))) none
+      (cond (eqb (word (take 4 (drop 8 b))) (crc (take 4 (drop 4 b) ++ take (word (take 4 b)) (drop 12 b))))
+        (some (record { kind = word (take 4 (drop 4 b)); payload = take (word (take 4 b)) (drop 12 b) },
+               drop (word (take 4 b)) (drop 12 b)))
+        none)) none)
+
+abbrev pub continue : (List ℕ → List Rec) → Option (Rec × List ℕ) → List Rec
+continue more none = []
+continue more (some p) = p.0 ∷ more p.1
+
+-- At most `fuel` records, as the reader stops at the first bad one.
+abbrev pub decode : (ℕ → Bool) → (List ℕ → ℕ) → ℕ → List ℕ → List Rec
+decode known crc zero b = []
+decode known crc (suc f) b = continue (decode known crc f) (decode_one known crc b)
+
+
+-- What the reader keeps of the record at the front of the bytes: its kind and its payload's length.
+abbrev pub kept : Option (Rec × List ℕ) → Maybe (ℕ × ℕ)
+kept none = None
+kept (some p) = Some (p.0.kind, length p.0.payload)
+
+abbrev pub front : List ℕ → Maybe (ℕ × ℕ)
+front b = kept (decode_one known crc32c b)
