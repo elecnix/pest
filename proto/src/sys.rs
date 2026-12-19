@@ -32,6 +32,14 @@ unsafe extern "C" {
     fn write(fd: i32, buffer: *const u8, count: usize) -> isize;
     fn setrlimit(resource: i32, limit: *const [u64; 2]) -> i32;
     fn getrlimit(resource: i32, limit: *mut [u64; 2]) -> i32;
+    fn signal(number: i32, handler: usize) -> usize;
+}
+
+/// Gives SIGPIPE its default action, which ends the process.
+pub fn default_sigpipe() {
+    const SIGPIPE: i32 = 13;
+    const SIG_DFL: usize = 0;
+    unsafe { signal(SIGPIPE, SIG_DFL) };
 }
 
 pub const EPOLLIN: u32 = 1;

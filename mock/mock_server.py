@@ -274,11 +274,18 @@ def main():
     parser.add_argument("--keep", action="store_true", help="keep every request body for /_mock/requests")
     parser.add_argument("--cut-every", type=int, default=0, help="cut every Nth response")
     parser.add_argument("--cut-bytes", type=int, default=300, help="where a periodic cut falls")
+    parser.add_argument("--cert", help="serve TLS with this PEM certificate chain")
+    parser.add_argument("--key", help="the PEM private key of --cert")
     OPTIONS = parser.parse_args()
+    context = None
+    if OPTIONS.cert:
+        import ssl
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(OPTIONS.cert, OPTIONS.key)
 
     async def serve():
-        server = await asyncio.start_server(handle, "127.0.0.1", OPTIONS.port, backlog=65535, limit=1 << 20)
-        sys.stderr.write("mock: listening on 127.0.0.1:%d\n" % OPTIONS.port)
+        server = await asyncio.start_server(handle, "127.0.0.1", OPTIONS.port, backlog=65535, limit=1 << 20, ssl=context)
+        sys.stderr.write("mock: listening on 127.0.0.1:%d%s\n" % (OPTIONS.port, " with TLS" if context else ""))
         async with server:
             await server.serve_forever()
 

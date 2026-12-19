@@ -57,6 +57,12 @@ First, the shard walks the journal's headers to add up `Content-Length`. Then it
 
 Because the cursor is two numbers, a request in flight costs no memory for its parts. The bytes move from the page cache to the socket and never pass through the program's memory. The prefix specifies the model, the tools, and `"stream": true` or `false`.
 
+## TLS through the kernel
+
+An `https://` base URL adds a TLS handshake after the connection opens. rustls makes it on the non-blocking socket, then hands the session's keys to the kernel (kTLS). From then on, the kernel encrypts what `write` and `sendfile` give the socket, so the body still goes from the page cache to the network.
+
+Reads use `recvmsg`, which tells a session ticket or an alert apart from data. The shard drops rustls's buffers after the handshake, so a request in flight doesn't keep any TLS state in the program's memory. The kernel takes AES-GCM and ChaCha20-Poly1305, over TLS 1.2 and 1.3.
+
 ## Responses go to disk
 
 Each response body goes to `spool/TURN` as it arrives, after the shard removes the chunked framing. A streaming answer makes each event a range of the spool, and a whole answer makes the body one range.
@@ -137,4 +143,5 @@ The CRC alone catches a torn write, where the disk keeps only part of a record. 
 - Linux and the processor behave as Rattle's model of them says.
 - The file system keeps what `fdatasync` and a directory sync made durable, and a rename is atomic.
 - systemd starts a unit at most once for each name, and keeps it until the agent removes it.
+- rustls and the kernel's TLS code encrypt and check records correctly.
 - The model server's answers are what they are. The proofs say nothing about their content, and they do not claim that a session ever finishes.

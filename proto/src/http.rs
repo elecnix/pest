@@ -27,28 +27,35 @@ pub fn send_range(socket: RawFd, file: RawFd, offset: u64, count: u64) -> io::Re
 }
 
 pub struct Url {
+    pub tls: bool,
     pub host: String,
     pub port: u16,
     pub path: String,
 }
 
 pub fn parse_url(url: &str) -> Result<Url, String> {
-    let rest = url.strip_prefix("http://").ok_or("only http:// URLs are supported")?;
+    let (tls, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
+        (Some(rest), _) => (true, rest),
+        (None, Some(rest)) => (false, rest),
+        _ => return Err("only http:// and https:// URLs are supported".into()),
+    };
     let (authority, path) = match rest.find('/') {
         Some(i) => (&rest[..i], rest[i..].trim_end_matches('/').to_string()),
         None => (rest, String::new()),
     };
     let (host, port) = match authority.rfind(':') {
         Some(i) => (&authority[..i], authority[i + 1..].parse().map_err(|_| "bad port")?),
-        None => (authority, 80),
+        None => (authority, if tls { 443 } else { 80 }),
     };
-    Ok(Url { host: host.to_string(), port, path })
+    Ok(Url { tls, host: host.to_string(), port, path })
 }
 
 pub fn request_head(url: &Url, path: &str, length: u64, api_headers: &str) -> Vec<u8> {
+    let default = if url.tls { 443 } else { 80 };
+    let host = if url.port == default { url.host.clone() } else { format!("{}:{}", url.host, url.port) };
     format!(
-        "POST {}{} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{}\r\n",
-        url.path, path, url.host, url.port, length, api_headers
+        "POST {}{} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{}\r\n",
+        url.path, path, host, length, api_headers
     )
     .into_bytes()
 }
@@ -462,6 +469,19 @@ mod tests {
         }
         decoder.finish()?;
         Ok((decoder.status, body))
+    }
+
+    #[test]
+    fn urls() {
+        let u = parse_url("https://ollama.com/v1").unwrap();
+        assert_eq!((u.tls, u.host.as_str(), u.port, u.path.as_str()), (true, "ollama.com", 443, "/v1"));
+        let u = parse_url("http://127.0.0.1:8080/").unwrap();
+        assert_eq!((u.tls, u.host.as_str(), u.port, u.path.as_str()), (false, "127.0.0.1", 8080, ""));
+        assert!(parse_url("ftp://x").is_err());
+        let head = String::from_utf8(request_head(&parse_url("https://ollama.com/v1").unwrap(), "/responses", 3, "")).unwrap();
+        assert!(head.starts_with("POST /v1/responses HTTP/1.1\r\nHost: ollama.com\r\n"));
+        let head = String::from_utf8(request_head(&parse_url("http://localhost:9/v1").unwrap(), "/messages", 3, "")).unwrap();
+        assert!(head.contains("Host: localhost:9\r\n"));
     }
 
     #[test]

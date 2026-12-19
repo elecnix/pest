@@ -40,7 +40,7 @@ rattle-agent prompt --state STATE demo "list the files here"
 rattle-agent wait --state STATE demo && rattle-agent show --state STATE demo
 ```
 
-The agent sends `RATTLE_AGENT_API_KEY` as a bearer token and as `x-api-key`. Bash commands run as transient systemd user units, so the agent needs a user session bus.
+The agent sends `RATTLE_AGENT_API_KEY` as a bearer token and as `x-api-key`. The base URL may be `http://` or `https://`. For `https://`, the agent checks the server's certificate against the Mozilla roots, plus the PEM certificates that `RATTLE_AGENT_CA_FILE` names, if any. TLS needs the kernel's `tls` module. With Ollama Cloud, the base URL is `https://ollama.com/v1`, and both APIs work. Bash commands run as transient systemd user units, so the agent needs a user session bus.
 
 ## Other agents on the machine
 

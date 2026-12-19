@@ -4,6 +4,7 @@ mod http;
 mod journal;
 mod json;
 mod peers;
+mod tls;
 mod provider;
 mod request;
 mod scan;
@@ -76,6 +77,11 @@ fn fail(message: &str) -> ! {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(command) = args.first() else { fail(USAGE) };
+    if command != "serve" {
+        // A reader that stops early, like `head`, ends a command quietly instead of making it panic. The server
+        // keeps Rust's default, which ignores the signal, so a peer that closes its socket cannot stop it.
+        sys::default_sigpipe();
+    }
     let options = Options::parse(&args[1..]);
     let store = Store::new(&PathBuf::from(options.need("state"))).unwrap_or_else(|e| fail(&e.to_string()));
     let result = match command.as_str() {

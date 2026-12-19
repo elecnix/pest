@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::answer::{error_message, AnswerState, Buffers, Source};
 use crate::http::{self, Decoder, EventSplitter};
+use crate::tls;
 use crate::journal::{put_short, Journal, Kind};
 use crate::provider::{self, Api};
 use crate::request::{self, Cursor, Piece};
@@ -45,6 +46,8 @@ impl Mailbox {
 
 enum Phase {
     Connecting,
+    /// The TLS handshake, which ends with the kernel holding the keys.
+    Handshaking(Box<tls::Handshake>),
     /// The request's head, then its pieces. `sent` counts the bytes of the current one already sent.
     Sending { head: Vec<u8>, cursor: Cursor, piece: Option<Piece>, sent: u64 },
     Receiving,
@@ -57,6 +60,8 @@ struct Flight {
     stream: bool,
     turn: u32,
     socket: OwnedFd,
+    /// The kernel holds TLS keys for the socket, so reads go through `tls::read`.
+    secure: bool,
     phase: Phase,
     journal: Journal,
     prefix: File,
@@ -429,7 +434,7 @@ impl Shard {
         let address = self.address(&url.host, url.port)?;
         let socket = sys::connect_start(address, url.port)?;
         let answer = AnswerState::begin(&journal, meta.api, turn)?;
-        let flight = Flight { id: meta.id.clone(), api: meta.api, stream: meta.stream, turn, socket, phase: Phase::Connecting, journal, prefix, spool, spool_len: 0, decoder: Decoder::new(), events: EventSplitter::new(), answer, attempt };
+        let flight = Flight { id: meta.id.clone(), api: meta.api, stream: meta.stream, turn, socket, secure: false, phase: Phase::Connecting, journal, prefix, spool, spool_len: 0, decoder: Decoder::new(), events: EventSplitter::new(), answer, attempt };
         let slot = match self.free.pop() {
             Some(s) => s,
             None => {
@@ -461,20 +466,35 @@ impl Shard {
                 return Err(Failure::Again(format!("connecting: {e}")));
             }
             let url = http::parse_url(&self.meta_url(&flight.id)).map_err(Failure::Stop)?;
-            let prefix_len = flight.prefix.metadata().map_err(|e| Failure::Again(e.to_string()))?.len();
-            let length = request::body_length(&flight.journal, flight.api, prefix_len).map_err(|e| Failure::Again(e.to_string()))?;
-            let mut headers = String::new();
-            if flight.api == Api::Messages {
-                headers.push_str("anthropic-version: 2023-06-01\r\n");
+            if url.tls {
+                let config = tls::config().map_err(|e| Failure::Stop(e.to_string()))?;
+                let handshake = tls::Handshake::new(config, &url.host).map_err(|e| Failure::Stop(e.to_string()))?;
+                flight.phase = Phase::Handshaking(Box::new(handshake));
+            } else {
+                flight.phase = self.sending(flight, &url)?;
             }
-            if flight.stream {
-                headers.push_str("Accept: text/event-stream\r\n");
+        }
+        if let Phase::Handshaking(handshake) = &mut flight.phase {
+            let slot = self.slot_of(&flight.id) as u64;
+            match handshake.step(fd) {
+                Ok(tls::Wait::Read) => {
+                    let _ = self.epoll.modify(fd, EPOLLIN, slot);
+                    return Ok(false);
+                }
+                Ok(tls::Wait::Write) => {
+                    let _ = self.epoll.modify(fd, EPOLLOUT, slot);
+                    return Ok(false);
+                }
+                Ok(tls::Wait::Done) => {}
+                Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(Failure::Stop(format!("TLS: {e}"))),
+                Err(e) => return Err(Failure::Again(format!("TLS: {e}"))),
             }
-            if let Ok(key) = std::env::var("RATTLE_AGENT_API_KEY") {
-                headers.push_str(&format!("Authorization: Bearer {key}\r\nx-api-key: {key}\r\n"));
-            }
-            let head = http::request_head(&url, flight.api.path(), length, &headers);
-            flight.phase = Phase::Sending { head, cursor: Cursor::new(flight.api, prefix_len), piece: None, sent: 0 };
+            let Phase::Handshaking(handshake) = std::mem::replace(&mut flight.phase, Phase::Connecting) else { unreachable!() };
+            handshake.into_kernel(fd).map_err(|e| Failure::Stop(format!("kernel TLS: {e}")))?;
+            flight.secure = true;
+            let url = http::parse_url(&self.meta_url(&flight.id)).map_err(Failure::Stop)?;
+            flight.phase = self.sending(flight, &url)?;
+            let _ = self.epoll.modify(fd, EPOLLOUT, slot);
         }
         if let Phase::Sending { head, cursor, piece, sent } = &mut flight.phase {
             loop {
@@ -522,7 +542,8 @@ impl Shard {
             return Ok(false);
         }
         loop {
-            let n = match sys::read_fd(fd, &mut self.buffers.read) {
+            let read = if flight.secure { tls::read(fd, &mut self.buffers.read) } else { sys::read_fd(fd, &mut self.buffers.read) };
+            let n = match read {
                 Ok(n) => n,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
                 Err(e) => return Err(Failure::Again(format!("receiving: {e}"))),
@@ -563,6 +584,24 @@ impl Shard {
             Some(Busy::Flight(slot)) => *slot,
             _ => usize::MAX,
         }
+    }
+
+    /// The phase that sends the request: its head, then its body from the files.
+    fn sending(&self, flight: &Flight, url: &http::Url) -> Result<Phase, Failure> {
+        let prefix_len = flight.prefix.metadata().map_err(|e| Failure::Again(e.to_string()))?.len();
+        let length = request::body_length(&flight.journal, flight.api, prefix_len).map_err(|e| Failure::Again(e.to_string()))?;
+        let mut headers = String::new();
+        if flight.api == Api::Messages {
+            headers.push_str("anthropic-version: 2023-06-01\r\n");
+        }
+        if flight.stream {
+            headers.push_str("Accept: text/event-stream\r\n");
+        }
+        if let Ok(key) = std::env::var("RATTLE_AGENT_API_KEY") {
+            headers.push_str(&format!("Authorization: Bearer {key}\r\nx-api-key: {key}\r\n"));
+        }
+        let head = http::request_head(url, flight.api.path(), length, &headers);
+        Ok(Phase::Sending { head, cursor: Cursor::new(flight.api, prefix_len), piece: None, sent: 0 })
     }
 
     fn meta_url(&self, id: &str) -> String {
