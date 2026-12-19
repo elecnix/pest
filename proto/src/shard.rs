@@ -205,6 +205,9 @@ impl Shard {
 
     fn try_advance(&mut self, id: &str, attempt: u32) -> io::Result<()> {
         let meta = Meta::read(&self.store.dir(id))?;
+        if Meta::stopped(&self.store.dir(id)) {
+            return Ok(());
+        }
         let has_parent = !meta.parent.is_empty();
         loop {
             let mut journal = self.open_journal(id)?;
@@ -597,7 +600,8 @@ impl Shard {
         if flight.stream {
             headers.push_str("Accept: text/event-stream\r\n");
         }
-        if let Ok(key) = std::env::var("RATTLE_AGENT_API_KEY") {
+        let meta = Meta::read(&self.store.dir(&flight.id)).map_err(|e| Failure::Again(e.to_string()))?;
+        if let Some(key) = meta.key().map_err(|e| Failure::Again(e.to_string()))? {
             headers.push_str(&format!("Authorization: Bearer {key}\r\nx-api-key: {key}\r\n"));
         }
         let head = http::request_head(url, flight.api.path(), length, &headers);

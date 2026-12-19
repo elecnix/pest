@@ -40,9 +40,37 @@ rattle-agent prompt --state STATE demo "list the files here"
 rattle-agent wait --state STATE demo && rattle-agent show --state STATE demo
 ```
 
-The agent sends `RATTLE_AGENT_API_KEY` as a bearer token and as `x-api-key`. The base URL may be `http://` or `https://`. For `https://`, the agent checks the server's certificate against the Mozilla roots, plus the PEM certificates that `RATTLE_AGENT_CA_FILE` names, if any. TLS needs the kernel's `tls` module. With Ollama Cloud, the base URL is `https://ollama.com/v1`, and both APIs work. Bash commands run as transient systemd user units, so the agent needs a user session bus.
+The agent sends the session's key as a bearer token and as `x-api-key`. `--key-file FILE` takes the key from the file's first line, `--key-env VAR` from a variable of the server's environment, and the default is `RATTLE_AGENT_API_KEY`.
 
-A program that supervises sessions reads them with `rattle-agent status --state STATE [SESSION...]`, which prints one JSON line per session. `state` is `working` or `idle`, and `served` says whether a server runs on the state folder. `failed` gives the last turn's failure, and `activity` is the time of the journal's last change, in milliseconds. The command reads the journals without the server.
+The base URL may be `http://` or `https://`. For `https://`, the agent checks the server's certificate against the Mozilla roots, plus the PEM certificates that `RATTLE_AGENT_CA_FILE` names, if any. TLS needs the kernel's `tls` module. With Ollama Cloud, the base URL is `https://ollama.com/v1`, and both APIs work. Bash commands run as transient systemd user units, so the agent needs a user session bus.
+
+## Named models
+
+With no `--api` and `--base-url`, `new` looks the model up in `$PEST_CONFIG`, or else `~/.config/pest/models.json`, and takes the configuration's default when `--model` is missing:
+
+```json
+{
+  "providers": {
+    "ollama-cloud": {"api": "messages", "base_url": "https://ollama.com/v1", "key_file": "~/.config/pest/ollama.key"}
+  },
+  "models": {"glm-5.3-flash": "ollama-cloud"},
+  "default": "glm-5.3-flash"
+}
+```
+
+A provider gives its key as `key_file` or `key_env`. The server reads the key for each request, so a new key works without a restart.
+
+## Supervising sessions
+
+A program that supervises sessions, such as Bellwether, uses five commands:
+
+- `new --prompt-file FILE` starts a session on the brief in a file.
+- `deliver --from ADDRESS --id NAME SESSION -` reads a message from standard input and prints its name. The same `--id` sent again replaces the message rather than adding a second one.
+- `received SESSION NAME` exits with 0 once the session has read that message, and with 1 until then.
+- `stop SESSION` stops the session, and no command restarts it. The server then skips the session, and `deliver` refuses it.
+- `status [SESSION...]` prints one JSON line per session.
+
+In each line of `status`, `state` is `working`, `idle` or `stopped`, and `served` says whether a server runs on the state folder. `failed` gives the last turn's failure, and `activity` is the time of the journal's last change, in milliseconds. The command reads the journals without the server.
 
 ## Tools that other programs serve
 

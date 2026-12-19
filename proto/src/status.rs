@@ -67,7 +67,7 @@ pub fn served(store: &Store) -> bool {
 
 /// One session's state as a JSON object.
 ///
-/// `state` is `working` while the session has a turn to ask, a call to run, a report to write or a message to
+/// `state` is `stopped` once `rattle-agent stop` ran, `working` while the session has a turn to ask, a call to run, a report to write or a message to
 /// read, and `idle` otherwise. `failed` gives the last turn's failure. `activity` is the time, in milliseconds
 /// since the epoch, of the journal's last change.
 pub fn status(store: &Store, meta: &Meta, served: bool) -> io::Result<Value> {
@@ -76,13 +76,13 @@ pub fn status(store: &Store, meta: &Meta, served: bool) -> io::Result<Value> {
     let fold = fold_of(&journal)?;
     let step = fold.step(!meta.parent.is_empty());
     let inbox = session::inbox_files(&dir)?.len();
-    let (state, doing) = match step {
+    let (state, doing) = if Meta::stopped(&dir) { ("stopped", String::new()) } else { match step {
         Step::Idle if inbox > 0 => ("working", "reading its inbox".to_string()),
         Step::Idle => ("idle", String::new()),
         Step::Ask { turn, .. } => ("working", format!("asking the model for turn {turn}")),
         Step::Run { turn, call, .. } => ("working", format!("running call {call} of turn {turn}")),
         Step::Report { turn } => ("working", format!("reporting turn {turn} to its parent")),
-    };
+    } };
     let activity = journal
         .file
         .metadata()?
@@ -127,6 +127,8 @@ mod tests {
             stream: false,
             cwd: "/".to_string(),
             parent: String::new(),
+            key_env: String::new(),
+            key_file: String::new(),
         }
     }
 
