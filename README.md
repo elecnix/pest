@@ -62,12 +62,13 @@ A provider gives its key as `key_file` or `key_env`. The server reads the key fo
 
 ## Supervising sessions
 
-A program that supervises sessions, such as Bellwether, uses five commands:
+A program that supervises sessions, such as Bellwether, can leave out `--state`, since every command defaults to `$PEST_STATE`, or else `~/.local/state/pest`. It uses these commands:
 
-- `new --prompt-file FILE` starts a session on the brief in a file.
+- `new --id ID --prompt-file FILE` starts a session on the brief in a file, under an id the caller chose. The same `--id` again finds that session rather than making a second one.
 - `deliver --from ADDRESS --id NAME SESSION -` reads a message from standard input and prints its name. The same `--id` sent again replaces the message rather than adding a second one.
 - `received SESSION NAME` exits with 0 once the session has read that message, and with 1 until then.
 - `stop SESSION` stops the session, and no command restarts it. The server then skips the session, and `deliver` refuses it.
+- `last SESSION` prints the newest answer, or the last turn's failure.
 - `status [SESSION...]` prints one JSON line per session.
 
 In each line of `status`, `state` is `working`, `idle` or `stopped`, and `served` says whether a server runs on the state folder. `failed` gives the last turn's failure, and `activity` is the time of the journal's last change, in milliseconds. The command reads the journals without the server.
