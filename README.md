@@ -62,7 +62,7 @@ A provider gives its key as `key_file` or `key_env`. The server reads the key fo
 
 ## Supervising sessions
 
-A program that supervises sessions, such as Bellwether, can leave out `--state`, since every command defaults to `$PEST_STATE`, or else `~/.local/state/pest`. It uses these commands:
+Without `--state`, every command uses `$PEST_STATE`, or else `~/.local/state/pest`. A program that supervises sessions, such as Bellwether, uses these commands:
 
 - `new --id ID --prompt-file FILE` starts a session on the brief in a file, under an id the caller chose. The same `--id` again finds that session rather than making a second one.
 - `deliver --from ADDRESS --id NAME SESSION -` reads a message from standard input and prints its name. The same `--id` sent again replaces the message rather than adding a second one.
