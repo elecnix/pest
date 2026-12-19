@@ -19,6 +19,10 @@ pub struct Meta {
     pub stream: bool,
     pub cwd: String,
     pub parent: String,
+    /// The variable of the server's environment that holds the key, when no file does.
+    pub key_env: String,
+    /// The file whose first line is the key.
+    pub key_file: String,
 }
 
 impl Meta {
@@ -33,6 +37,8 @@ impl Meta {
             ("stream", Value::Bool(self.stream)),
             ("cwd", text(&self.cwd)),
             ("parent", text(&self.parent)),
+            ("key_env", text(&self.key_env)),
+            ("key_file", text(&self.key_file)),
         ]))
     }
 
@@ -51,7 +57,25 @@ impl Meta {
             stream: value.get("stream") == Some(&Value::Bool(true)),
             cwd: field("cwd"),
             parent: field("parent"),
+            key_env: field("key_env"),
+            key_file: field("key_file"),
         })
+    }
+
+    /// The session's API key: the first line of its key file, else its variable, else `RATTLE_AGENT_API_KEY`.
+    pub fn key(&self) -> io::Result<Option<String>> {
+        if !self.key_file.is_empty() {
+            let text = std::fs::read_to_string(&self.key_file).map_err(|e| io::Error::other(format!("{}: {e}", self.key_file)))?;
+            let key = text.lines().next().unwrap_or("").trim().to_string();
+            return Ok((!key.is_empty()).then_some(key));
+        }
+        let name = if self.key_env.is_empty() { "RATTLE_AGENT_API_KEY" } else { self.key_env.as_str() };
+        Ok(std::env::var(name).ok().filter(|k| !k.is_empty()))
+    }
+
+    /// Whether `rattle-agent stop` stopped the session.
+    pub fn stopped(dir: &Path) -> bool {
+        dir.join("stopped").exists()
     }
 }
 
@@ -236,4 +260,40 @@ pub fn has_input(journal: &Journal, name: &str) -> io::Result<bool> {
         Ok(true)
     })?;
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_sources() {
+        let dir = std::env::temp_dir().join(format!("key-test-{}", new_id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("key");
+        fs::write(&file, "from-the-file\nignored\n").unwrap();
+        let mut meta = Meta {
+            id: new_id(),
+            name: "k".into(),
+            description: String::new(),
+            api: Api::Messages,
+            model: "m".into(),
+            base_url: "http://127.0.0.1:9/v1".into(),
+            stream: false,
+            cwd: "/".into(),
+            parent: String::new(),
+            key_env: "PEST_TEST_KEY_THAT_IS_NOT_SET".into(),
+            key_file: file.to_string_lossy().into_owned(),
+        };
+        assert_eq!(meta.key().unwrap().as_deref(), Some("from-the-file"));
+        meta.key_file = String::new();
+        assert_eq!(meta.key().unwrap(), None);
+        meta.key_file = dir.join("missing").to_string_lossy().into_owned();
+        assert!(meta.key().is_err());
+        // The fields read back from the meta file.
+        fs::write(dir.join("meta"), meta.to_json()).unwrap();
+        let again = Meta::read(&dir).unwrap();
+        assert_eq!((again.key_env, again.key_file), (meta.key_env.clone(), meta.key_file.clone()));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

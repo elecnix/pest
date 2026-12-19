@@ -4,6 +4,7 @@ mod http;
 mod journal;
 mod json;
 mod mcp;
+mod models;
 mod peers;
 mod tls;
 mod provider;
@@ -30,15 +31,19 @@ use session::{Meta, Store};
 use shard::{Command, Mailbox, Shard};
 use state::Step;
 
-const USAGE: &str = "usage:
+const USAGE: &str = "usage (--state defaults to $PEST_STATE, or else ~/.local/state/pest):
   rattle-agent serve  --state DIR [--shards N]
-  rattle-agent new    --state DIR --name NAME --api responses|messages --model MODEL --base-url URL
+  rattle-agent new    --state DIR --name NAME [--id ID] [--model MODEL]
+                      [--api responses|messages --base-url URL [--key-env VAR] [--key-file FILE]]
                       [--stream true|false] [--cwd DIR] [--description TEXT] [--count N]
-                      [--mcp-config FILE] [PROMPT]
+                      [--mcp-config FILE] [--prompt-file FILE | PROMPT]
   rattle-agent prompt --state DIR SESSION TEXT
-  rattle-agent deliver --state DIR --from ADDRESS SESSION TEXT
+  rattle-agent deliver --state DIR --from ADDRESS [--id NAME] SESSION TEXT|-
+  rattle-agent received --state DIR SESSION MESSAGE
+  rattle-agent stop   --state DIR SESSION
   rattle-agent wait   --state DIR SESSION [--timeout SECONDS]
   rattle-agent show   --state DIR SESSION
+  rattle-agent last   --state DIR SESSION
   rattle-agent list   --state DIR
   rattle-agent status --state DIR [SESSION...]";
 
@@ -73,6 +78,19 @@ impl Options {
     }
 }
 
+/// The state folder when `--state` is absent: `$PEST_STATE`, or else `~/.local/state/pest`.
+fn default_state() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("PEST_STATE") {
+        return Some(PathBuf::from(dir));
+    }
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state/pest"))
+}
+
+/// A session id that a caller chose: 1 to 64 lowercase letters, digits and `-`.
+fn chosen_id(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 fn fail(message: &str) -> ! {
     eprintln!("rattle-agent: {message}");
     std::process::exit(2)
@@ -87,14 +105,21 @@ fn main() {
         sys::default_sigpipe();
     }
     let options = Options::parse(&args[1..]);
-    let store = Store::new(&PathBuf::from(options.need("state"))).unwrap_or_else(|e| fail(&e.to_string()));
+    let state = match options.get("state") {
+        Some(dir) => PathBuf::from(dir),
+        None => default_state().unwrap_or_else(|| fail(&format!("--state is required when neither PEST_STATE nor HOME is set\n{USAGE}"))),
+    };
+    let store = Store::new(&state).unwrap_or_else(|e| fail(&e.to_string()));
     let result = match command.as_str() {
         "serve" => serve(store, &options),
         "new" => new(&store, &options),
         "prompt" => prompt(&store, &options),
         "deliver" => deliver(&store, &options),
+        "received" => received(&store, &options),
+        "stop" => stop(&store, &options),
         "wait" => wait(&store, &options),
         "show" => show(&store, &options),
+        "last" => last(&store, &options),
         "list" => list(&store),
         "status" => status_command(&store, &options),
         _ => fail(USAGE),
@@ -144,7 +169,22 @@ fn serve(store: Store, options: &Options) -> io::Result<()> {
 }
 
 fn new(store: &Store, options: &Options) -> io::Result<()> {
-    let api = Api::parse(&options.need("api")).unwrap_or_else(|| fail("--api is responses or messages"));
+    // With --api and --base-url the command line says everything; otherwise the model configuration does.
+    let resolved = match (options.get("api"), options.get("base-url")) {
+        (Some(api), Some(base_url)) => models::Resolved {
+            model: options.need("model"),
+            api: Api::parse(api).unwrap_or_else(|| fail("--api is responses or messages")),
+            base_url: base_url.to_string(),
+            key_env: options.get("key-env").unwrap_or("").to_string(),
+            key_file: options.get("key-file").map(models::expand).unwrap_or_default(),
+        },
+        (None, None) => models::load().and_then(|config| models::resolve(&config, options.get("model"))).unwrap_or_else(|e| fail(&e)),
+        _ => fail("give both --api and --base-url, or neither"),
+    };
+    let prompt: Vec<u8> = match options.get("prompt-file") {
+        Some(path) => fs::read(path)?,
+        None => options.words.join(" ").into_bytes(),
+    };
     let cwd = options.get("cwd").map(str::to_string).unwrap_or_else(|| std::env::current_dir().unwrap().to_string_lossy().into_owned());
     let count: usize = options.get("count").and_then(|c| c.parse().ok()).unwrap_or(1);
     let cwd_path = fs::canonicalize(&cwd)?;
@@ -161,17 +201,28 @@ fn new(store: &Store, options: &Options) -> io::Result<()> {
     for i in 0..count {
     let name = if count == 1 { options.need("name") } else { format!("{}-{i}", options.need("name")) };
     let meta = Meta {
-        id: session::new_id(),
+        id: match options.get("id") {
+            Some(id) if count == 1 && chosen_id(id) => id.to_string(),
+            Some(_) if count != 1 => fail("--id names one session, so it does not go with --count"),
+            Some(id) => fail(&format!("--id {id}: an id is 1 to 64 lowercase letters, digits and -")),
+            None => session::new_id(),
+        },
         name,
         description: options.get("description").unwrap_or("").to_string(),
-        api,
-        model: options.need("model"),
-        base_url: options.need("base-url"),
+        api: resolved.api,
+        model: resolved.model.clone(),
+        base_url: resolved.base_url.clone(),
         stream: options.get("stream").map(|s| s == "true").unwrap_or(true),
         cwd: fs::canonicalize(&cwd)?.to_string_lossy().into_owned(),
         parent: String::new(),
+        key_env: resolved.key_env.clone(),
+        key_file: resolved.key_file.clone(),
     };
-    store.create_with(&meta, options.words.join(" ").as_bytes(), mcp.as_ref().map(|(setup, tools)| (setup.as_slice(), tools.as_slice())))?;
+    let created = store.create_with(&meta, &prompt, mcp.as_ref().map(|(setup, tools)| (setup.as_slice(), tools.as_slice())))?;
+    // The same --id again finds the session the first call made, so a caller can retry a creation.
+    if !created {
+        eprintln!("rattle-agent: session {} already exists, and keeps its first prompt", meta.id);
+    }
     println!("{}", meta.id);
     }
     Ok(())
@@ -187,16 +238,63 @@ fn prompt(store: &Store, options: &Options) -> io::Result<()> {
 
 /// Puts a message from an agent of another harness in a session's inbox, as a peer's message.
 fn deliver(store: &Store, options: &Options) -> io::Result<()> {
-    let [id, text] = options.words.as_slice() else { fail(USAGE) };
+    let (id, text) = match options.words.as_slice() {
+        [id, dash] if dash == "-" => {
+            let mut text = String::new();
+            io::Read::read_to_string(&mut io::stdin(), &mut text)?;
+            (id, text)
+        }
+        [id, text] => (id, text.clone()),
+        _ => fail(USAGE),
+    };
     let from = options.need("from");
     let meta = store.resolve(id).map_err(io::Error::other)?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let name = format!("d-{stamp}-{}", session::new_id());
+    if Meta::stopped(&store.dir(&meta.id)) {
+        fail(&format!("session {} is stopped", meta.id));
+    }
+    // A caller that gives a name can send the same message again, and it replaces itself.
+    let name = match options.get("id") {
+        Some(given) if !given.is_empty() && given.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => format!("d-{given}"),
+        Some(_) => fail("--id takes letters, digits, - and _"),
+        None => {
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+            format!("d-{stamp}-{}", session::new_id())
+        }
+    };
     let intro = format!("Message from agent {from}. Reply with send to {from}.\n\n");
     store.deliver(&meta.id, &name, &from, "message", &mut |f| {
         f.write_all(intro.as_bytes())?;
         f.write_all(text.as_bytes())
-    })
+    })?;
+    println!("{name}");
+    Ok(())
+}
+
+/// Whether the session read the message that `deliver` named: exit 0 if it did, 1 if not yet.
+fn received(store: &Store, options: &Options) -> io::Result<()> {
+    let [id, name] = options.words.as_slice() else { fail(USAGE) };
+    let meta = store.resolve(id).map_err(io::Error::other)?;
+    let journal = read_journal(store, &meta.id)?;
+    if session::has_input(&journal, name)? {
+        println!("received");
+        Ok(())
+    } else {
+        println!("waiting");
+        std::process::exit(1)
+    }
+}
+
+/// Stops a session for good: the server leaves it alone, and `deliver` refuses it. Its folder stays, so
+/// `show` and `status` still read it.
+fn stop(store: &Store, options: &Options) -> io::Result<()> {
+    let [id] = options.words.as_slice() else { fail(USAGE) };
+    let meta = store.resolve(id).map_err(io::Error::other)?;
+    let dir = store.dir(&meta.id);
+    let mark = File::create(dir.join("stopped"))?;
+    mark.sync_all()?;
+    File::open(&dir)?.sync_all()?;
+    println!("stopped {}", meta.id);
+    Ok(())
 }
 
 /// Reads a journal without changing it, as a reader beside the server must.
@@ -235,6 +333,14 @@ fn show_last(_store: &Store, meta: &Meta, journal: &Journal) -> io::Result<()> {
     }
     tools::answer_text(journal, meta.api, &mut buffers, &mut |p| out.write_all(p)).map_err(io::Error::other)?;
     writeln!(out)
+}
+
+/// The text of the session's newest answer, or its last turn's failure.
+fn last(store: &Store, options: &Options) -> io::Result<()> {
+    let [id] = options.words.as_slice() else { fail(USAGE) };
+    let meta = store.resolve(id).map_err(io::Error::other)?;
+    let journal = read_journal(store, &meta.id)?;
+    show_last(store, &meta, &journal)
 }
 
 fn show(store: &Store, options: &Options) -> io::Result<()> {
