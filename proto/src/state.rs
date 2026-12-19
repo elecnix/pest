@@ -98,6 +98,11 @@ impl Fold {
         }
     }
 
+    /// The newest turn that the journal names.
+    pub fn last_turn(&self) -> u32 {
+        self.last_turn
+    }
+
     pub fn step(&self, has_parent: bool) -> Step {
         if let Some(turn) = self.asked {
             return Step::Ask { turn, again: true };
