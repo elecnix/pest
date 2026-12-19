@@ -89,6 +89,12 @@ impl Store {
     /// Creates a session with its first prompt, all at once: the folder appears with one rename. Creating it
     /// again with the same id does nothing, which makes `spawn` safe to repeat.
     pub fn create(&self, meta: &Meta, prompt: &[u8]) -> io::Result<bool> {
+        self.create_with(meta, prompt, None)
+    }
+
+    /// Like `create`, for a session with MCP servers: `mcp` is the setup that `mcp::setup_json` gives, and its
+    /// tools go in the request's prefix.
+    pub fn create_with(&self, meta: &Meta, prompt: &[u8], mcp: Option<(&[u8], &[crate::mcp::Tool])>) -> io::Result<bool> {
         let dir = self.dir(&meta.id);
         if dir.exists() {
             return Ok(false);
@@ -99,7 +105,11 @@ impl Store {
         fs::create_dir_all(temporary.join("spool"))?;
         fs::create_dir_all(temporary.join("out"))?;
         write_synced(&temporary.join("meta"), &meta.to_json())?;
-        write_synced(&temporary.join("prefix"), &provider::prefix(meta.api, &meta.model, meta.stream))?;
+        let extra = mcp.map(|(_, tools)| tools).unwrap_or(&[]);
+        write_synced(&temporary.join("prefix"), &provider::prefix(meta.api, &meta.model, meta.stream, extra))?;
+        if let Some((setup, _)) = mcp {
+            write_synced(&temporary.join("mcp.json"), setup)?;
+        }
         if !prompt.is_empty() {
             let mut message = inbox_header("", "prompt");
             message.extend_from_slice(prompt);

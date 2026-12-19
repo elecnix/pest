@@ -44,6 +44,10 @@ The agent sends `RATTLE_AGENT_API_KEY` as a bearer token and as `x-api-key`. The
 
 A program that supervises sessions reads them with `rattle-agent status --state STATE [SESSION...]`, which prints one JSON line per session. `state` is `working` or `idle`, and `served` says whether a server runs on the state folder. `failed` gives the last turn's failure, and `activity` is the time of the journal's last change, in milliseconds. The command reads the journals without the server.
 
+## Tools that other programs serve
+
+`rattle-agent new --mcp-config FILE` gives a session the tools of the stdio servers that `FILE` names, in the `mcpServers` form of Claude Code's `--mcp-config`. pest lists their tools when it creates the session, and the model sees them as `mcp__SERVER__TOOL`. A server runs only while its session calls it, and its standard error goes to `mcp-SERVER.log` in the session's folder.
+
 ## Other agents on the machine
 
 `peer_search` finds pest sessions, pi sessions that the pi-intercom broker knows, and live Claude Code sessions. `send` reaches them as `pi:NAME` and `claude:NAME`. Each message tells its reader how to answer, with a command such as this one:
