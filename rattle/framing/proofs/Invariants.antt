@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.framing.crate.given use crc_update-given
+from Rattle.framing.specs use crc_update as run_crc
+from RattleGenerated.Prelude use ◌≡◌
+
+abbrev pub crc_update {𝓁} : crc_update-given {𝓁, _}
+crc_update = record {
+  loop-b = λ now. run_crc now.c now.b-iterator ≡ run_crc now.seed now.bytes.now;
+}

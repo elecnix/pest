@@ -1,0 +1,6 @@
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    # A link, which .gitignore leaves out, to the folder that holds rattle/ and antt/ in a built Rattle checkout.
+    path = "../toolchain/rattle",
+)

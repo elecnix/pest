@@ -1,0 +1,91 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Record ⦃this_target : ThisTarget⦄ where
+
+from Rattle.framing.crate.needs use word_bytes-returns-goal, record_at-returns-then-len-lt12-goal,
+  record_at-returns-then-not-known-goal, record_at-returns-then-len-length-goal, record_at-returns-goal
+from Rattle.framing.specs use word4, decode_one, front, kept, known as known_kind
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use lengths, drop-take
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.framing.specs use word, crc_update, crc32c, crc_byte as specs_crc_byte
+
+pub word_bytes-returns {𝓁} : word_bytes-returns-goal {𝓁}
+unfolding word4
+word_bytes-returns known = grind_qf
+
+pub record_at-returns-then-len-lt12 {𝓁} : record_at-returns-then-len-lt12-goal {𝓁}
+unfolding decode_one
+record_at-returns-then-len-lt12 known =
+  let short : ltb (length known.args.bytes.now) 12 ≡ true = grind (known.len.ensures.value, known.if-len-lt12.is) in
+  rw short refl
+
+pub record_at-returns-then-not-known {𝓁} : record_at-returns-then-not-known-goal {𝓁}
+unfolding decode_one
+record_at-returns-then-not-known known =
+  let b = known.args.bytes.now in
+  let long : ltb (length b) 12 ≡ false = grind (known.len.ensures.value, known.if-len-lt12.is) in
+  let kind_bytes : known.index-2.result.now ≡ take 4 (drop 4 b) = known.index-2.ensures.value ∙ drop-take 4 8 b in
+  let wk : known.word-kind.result ≡ word (take 4 (drop 4 b)) = known.word-kind.ensures.value ∙ ap word kind_bytes in
+  let k : known_kind (word (take 4 (drop 4 b))) ≡ false =
+    rw wk at (sym known.known.ensures.value ∙ known.if-not-known.is) in
+  rw (long, k) refl
+
+pub record_at-returns-then-len-length {𝓁} : record_at-returns-then-len-length-goal {𝓁}
+unfolding decode_one
+record_at-returns-then-len-length known =
+  let b = known.args.bytes.now in
+  let long : ltb (length b) 12 ≡ false = grind (known.len.ensures.value, known.if-len-lt12.is) in
+  let kind_bytes : known.index-2.result.now ≡ take 4 (drop 4 b) = known.index-2.ensures.value ∙ drop-take 4 8 b in
+  let wk : known.word-kind.result ≡ word (take 4 (drop 4 b)) = known.word-kind.ensures.value ∙ ap word kind_bytes in
+  let k : known_kind (word (take 4 (drop 4 b))) ≡ true =
+    rw wk at (sym known.known.ensures.value ∙ known.if-not-known.is) in
+  let wl : known.word-length.result ≡ word (take 4 b) = known.word-length.ensures.value ∙ ap word known.index.ensures.value in
+  let cut : ltb (length (drop 12 b)) (word (take 4 b)) ≡ true =
+    grind (lengths, wl, known.len-2.ensures.value, known.if-len-length.is) in
+  rw (long, k, cut) refl
+
+pub crc_update-append : (c : ℕ) (x y : List ℕ) → crc_update c (x ++ y) ≡ crc_update (crc_update c x) y
+crc_update-append c [] y = refl
+crc_update-append c (a ∷ x) y = crc_update-append (specs_crc_byte c a) x y
+
+pub record_at-returns {𝓁} : record_at-returns-goal {𝓁}
+unfolding decode_one
+record_at-returns known =
+  let b = known.args.bytes.now in
+  let long : ltb (length b) 12 ≡ false = grind (known.len.ensures.value, known.if-len-lt12.is) in
+  let kind_bytes : known.index-2.result.now ≡ take 4 (drop 4 b) = known.index-2.ensures.value ∙ drop-take 4 8 b in
+  let wk : known.word-kind.result ≡ word (take 4 (drop 4 b)) = known.word-kind.ensures.value ∙ ap word kind_bytes in
+  let k : known_kind (word (take 4 (drop 4 b))) ≡ true =
+    rw wk at (sym known.known.ensures.value ∙ known.if-not-known.is) in
+  let wl : known.word-length.result ≡ word (take 4 b) = known.word-length.ensures.value ∙ ap word known.index.ensures.value in
+  let n = word (take 4 b) in
+  let fits : ltb (length (drop 12 b)) n ≡ false =
+    grind (lengths, wl, known.len-2.ensures.value, known.if-len-length.is) in
+  let ws : known.word-stored.result ≡ word (take 4 (drop 8 b)) =
+    known.word-stored.ensures.value ∙ ap word (known.index-3.ensures.value ∙ drop-take 8 12 b) in
+  let i4 : known.index-4.result.now ≡ take 4 (drop 4 b) = known.index-4.ensures.value ∙ drop-take 4 8 b in
+  let tail : known.end.result - 12 ≡ n = grind (known.end.is, wl) in
+  let i5 : known.index-5.result.now ≡ take n (drop 12 b) =
+    known.index-5.ensures.value ∙ drop-take 12 known.end.result b ∙ ap (λ m. take m (drop 12 b)) tail in
+  let c1 : known.c.result ≡ bit_xor (crc_update (crc_update 4294967295 (take 4 (drop 4 b))) (take n (drop 12 b))) 4294967295 =
+    rw (known.crc_update-2.ensures.value, known.crc_update.ensures.value, i4, i5) at known.c.is in
+  let c2 : known.c.result ≡ crc32c (take 4 (drop 4 b) ++ take n (drop 12 b)) =
+    c1 ∙ ap (λ x. bit_xor x 4294967295) (sym (crc_update-append 4294967295 (take 4 (drop 4 b)) (take n (drop 12 b)))) in
+  let size : length (take n (drop 12 b)) ≡ n = grind (lengths, fits) in
+  elim known.if-stored-c.branch [
+    inl way ↦
+      let check : eqb (word (take 4 (drop 8 b))) (crc32c (take 4 (drop 4 b) ++ take n (drop 12 b))) ≡ true =
+        grind (ws, c2, way.if-stored-c.is) in
+      rw (way.value-is, long, k, fits, check, size, wk, wl) refl
+  | inr way ↦
+      let check : eqb (word (take 4 (drop 8 b))) (crc32c (take 4 (drop 4 b) ++ take n (drop 12 b))) ≡ false =
+        grind (ws, c2, way.if-stored-c.is) in
+      rw (way.value-is, long, k, fits, check) refl ]
+
+-- The standard check value of CRC-32C: the CRC of the text "123456789" is 0xE3069283.
+pub crc32c-check : crc32c [ 49, 50, 51, 52, 53, 54, 55, 56, 57 ] ≡ 3808858755
+crc32c-check = refl

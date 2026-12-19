@@ -1,0 +1,283 @@
+-- The protocol's invariants, about the model in specs/Lib.antt that the fold of src/lib.rt is proved to be.
+-- A journal is a list of records, newest first. The agent appends only what `Next` allows, so a journal on disk
+-- after a crash, being a prefix of what it wrote, is one of the journals of `Reach`: these theorems hold for it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, ◌≡◌
+from Rattle.recovery.types use Record, Step, Input, Asked, Answer, Started, Finished, Failed, Reported, Idle, Ask, Run, Report
+from Rattle.recovery.specs use State, add, empty, fold, max, step
+
+-- What the agent may append after each step. A new message may come in only where no request waits and no
+-- call is left: when the session is Idle, or about to Ask anew. The model's Answer has any number of calls.
+pub data Next (parent : Bool) (log : List Record) : Record → Type 0 where
+  read_idle : step parent (fold log) ≡ Idle → Next parent log Input
+  read_before_ask : (t : ℕ) → step parent (fold log) ≡ Ask t false → Next parent log Input
+  ask_new : (t : ℕ) → step parent (fold log) ≡ Ask t false → Next parent log (Asked t)
+  got_answer : (t n : ℕ) → step parent (fold log) ≡ Ask t true → Next parent log (Answer t n)
+  got_failure : (t : ℕ) → step parent (fold log) ≡ Ask t true → Next parent log (Failed t)
+  start_call : (t c : ℕ) → step parent (fold log) ≡ Run t c false → Next parent log (Started c)
+  end_call : (t c : ℕ) → step parent (fold log) ≡ Run t c true → Next parent log (Finished c)
+  report_turn : (t : ℕ) → step parent (fold log) ≡ Report t → Next parent log (Reported t)
+
+-- The journals that the agent can write.
+pub data Reach (parent : Bool) : List Record → Type 0 where
+  start : Reach parent []
+  append : (log : List Record) (r : Record) → Reach parent log → Next parent log r → Reach parent (r ∷ log)
+
+-- A crash leaves a prefix of what was written: such a journal is one the agent could have written.
+pub prefix_reaches : (parent : Bool) (r : Record) (log : List Record) → Reach parent (r ∷ log) → Reach parent log
+prefix_reaches parent r log (append _ _ earlier _) = earlier
+
+-- ## No turn is Asked twice
+
+abbrev pub asked_here : ℕ → Record → ℕ
+asked_here t (Asked u) = cond (eqb t u) 1 0
+asked_here t _ = 0
+
+abbrev pub asks : ℕ → List Record → ℕ
+asks t [] = 0
+asks t (r ∷ rest) = asked_here t r + asks t rest
+
+-- A new turn is one past the last.
+pub ask_is_new : (parent : Bool) (s : State) (t : ℕ) → step parent s ≡ Ask t false → t ≡ suc s.last_turn
+ask_is_new parent s t h = grind_qf (h)
+
+-- The last turn never goes down.
+pub last_grows : (s : State) (r : Record) → s.last_turn ≤ (add s r).last_turn
+last_grows s Input = omega
+last_grows s (Asked u) = grind
+last_grows s (Answer u n) = grind
+last_grows s (Started c) = omega
+last_grows s (Finished c) = omega
+last_grows s (Failed u) = grind
+last_grows s (Reported u) = omega
+
+-- Every turn Asked so far is at most the last.
+pub asked_below_last : (t : ℕ) (log : List Record) → 1 ≤ asks t log → t ≤ (fold log).last_turn
+asked_below_last t [] h = absurd omega
+asked_below_last t (Asked u ∷ rest) h =
+  let cases : (1 ≤ asks t rest) ⊎ (asks t rest ≡ 0) = omega in
+  elim cases [
+    inl k ↦ omega (asked_below_last t rest k, last_grows (fold rest) (Asked u))
+  | inr z ↦ grind (h, z) ]
+asked_below_last t (Input ∷ rest) h = omega (asked_below_last t rest (omega h), last_grows (fold rest) Input)
+asked_below_last t (Answer u n ∷ rest) h = omega (asked_below_last t rest (omega h), last_grows (fold rest) (Answer u n))
+asked_below_last t (Started c ∷ rest) h = omega (asked_below_last t rest (omega h), last_grows (fold rest) (Started c))
+asked_below_last t (Finished c ∷ rest) h = omega (asked_below_last t rest (omega h), last_grows (fold rest) (Finished c))
+asked_below_last t (Failed u ∷ rest) h = omega (asked_below_last t rest (omega h), last_grows (fold rest) (Failed u))
+asked_below_last t (Reported u ∷ rest) h = omega (asked_below_last t rest (omega h), last_grows (fold rest) (Reported u))
+
+-- The only way to append `Asked u` is to start turn u.
+pub asked_by_ask : {parent : Bool} {log : List Record} {u : ℕ} → Next parent log (Asked u) → step parent (fold log) ≡ Ask u false
+asked_by_ask (ask_new _ h) = h
+
+pub asked_once : (parent : Bool) (t : ℕ) (log : List Record) → Reach parent log → asks t log ≤ 1
+asked_once parent t [] start = omega
+asked_once parent t (Asked u ∷ log) (append _ _ earlier next) =
+  let fresh : u ≡ suc (fold log).last_turn = ask_is_new parent (fold log) u (asked_by_ask next) in
+  let before : asks t log ≤ 1 = asked_once parent t log earlier in
+  let cases : (1 ≤ asks t log) ⊎ (asks t log ≡ 0) = omega in
+  elim cases [
+    inl k ↦ let below : t ≤ (fold log).last_turn = asked_below_last t log k in grind (below, fresh, before)
+  | inr z ↦ grind (z) ]
+asked_once parent t (Input ∷ log) (append _ _ earlier _) = omega (asked_once parent t log earlier)
+asked_once parent t (Answer u n ∷ log) (append _ _ earlier _) = omega (asked_once parent t log earlier)
+asked_once parent t (Started c ∷ log) (append _ _ earlier _) = omega (asked_once parent t log earlier)
+asked_once parent t (Finished c ∷ log) (append _ _ earlier _) = omega (asked_once parent t log earlier)
+asked_once parent t (Failed u ∷ log) (append _ _ earlier _) = omega (asked_once parent t log earlier)
+asked_once parent t (Reported u ∷ log) (append _ _ earlier _) = omega (asked_once parent t log earlier)
+
+-- ## Each turn has at most one outcome
+
+abbrev pub outcome_here : ℕ → Record → ℕ
+outcome_here t (Answer u n) = cond (eqb t u) 1 0
+outcome_here t (Failed u) = cond (eqb t u) 1 0
+outcome_here t _ = 0
+
+abbrev pub outcomes : ℕ → List Record → ℕ
+outcomes t [] = 0
+outcomes t (r ∷ rest) = outcome_here t r + outcomes t rest
+
+pub outcomes_below_last : (t : ℕ) (log : List Record) → 1 ≤ outcomes t log → t ≤ (fold log).last_turn
+outcomes_below_last t [] h = absurd omega
+outcomes_below_last t (Answer u n ∷ rest) h =
+  let cases : (1 ≤ outcomes t rest) ⊎ (outcomes t rest ≡ 0) = omega in
+  elim cases [
+    inl k ↦ omega (outcomes_below_last t rest k, last_grows (fold rest) (Answer u n))
+  | inr z ↦ grind (h, z) ]
+outcomes_below_last t (Failed u ∷ rest) h =
+  let cases : (1 ≤ outcomes t rest) ⊎ (outcomes t rest ≡ 0) = omega in
+  elim cases [
+    inl k ↦ omega (outcomes_below_last t rest k, last_grows (fold rest) (Failed u))
+  | inr z ↦ grind (h, z) ]
+outcomes_below_last t (Input ∷ rest) h = omega (outcomes_below_last t rest (omega h), last_grows (fold rest) Input)
+outcomes_below_last t (Asked u ∷ rest) h = omega (outcomes_below_last t rest (omega h), last_grows (fold rest) (Asked u))
+outcomes_below_last t (Started c ∷ rest) h = omega (outcomes_below_last t rest (omega h), last_grows (fold rest) (Started c))
+outcomes_below_last t (Finished c ∷ rest) h = omega (outcomes_below_last t rest (omega h), last_grows (fold rest) (Finished c))
+outcomes_below_last t (Reported u ∷ rest) h = omega (outcomes_below_last t rest (omega h), last_grows (fold rest) (Reported u))
+
+-- While a request waits, its turn has no outcome yet.
+abbrev pub Waiting : List Record → Type 0
+Waiting log = (fold log).asking ≡ true → outcomes (fold log).asked_turn log ≡ 0
+
+pub answer_by_ask : {parent : Bool} {log : List Record} {u n : ℕ} → Next parent log (Answer u n) → step parent (fold log) ≡ Ask u true
+answer_by_ask (got_answer _ _ h) = h
+
+pub failed_by_ask : {parent : Bool} {log : List Record} {u : ℕ} → Next parent log (Failed u) → step parent (fold log) ≡ Ask u true
+failed_by_ask (got_failure _ h) = h
+
+-- A request that is Asked again is the one that waits.
+pub ask_again_waits : (parent : Bool) (s : State) (t : ℕ) → step parent s ≡ Ask t true → (s.asking ≡ true) × (t ≡ s.asked_turn)
+ask_again_waits parent s t h = (grind_qf (h), grind_qf (h))
+
+pub waiting : (parent : Bool) (log : List Record) → Reach parent log → Waiting log
+waiting parent [] start = λ h. absurd (grind_qf (h))
+waiting parent (Asked u ∷ log) (append _ _ earlier next) =
+  let fresh : u ≡ suc (fold log).last_turn = ask_is_new parent (fold log) u (asked_by_ask next) in
+  let cases : (1 ≤ outcomes u log) ⊎ (outcomes u log ≡ 0) = omega in
+  elim cases [
+    inl k ↦ absurd (omega (outcomes_below_last u log k, fresh))
+  | inr z ↦ λ _. grind (z) ]
+waiting parent (Answer u n ∷ log) (append _ _ earlier next) = λ h. absurd (grind_qf (h))
+waiting parent (Failed u ∷ log) (append _ _ earlier next) = λ h. absurd (grind_qf (h))
+waiting parent (Input ∷ log) (append _ _ earlier next) = λ h. grind (waiting parent log earlier h)
+waiting parent (Started c ∷ log) (append _ _ earlier next) = λ h. grind (waiting parent log earlier h)
+waiting parent (Finished c ∷ log) (append _ _ earlier next) = λ h. grind (waiting parent log earlier h)
+waiting parent (Reported u ∷ log) (append _ _ earlier next) = λ h. grind (waiting parent log earlier h)
+
+pub one_outcome : (parent : Bool) (t : ℕ) (log : List Record) → Reach parent log → outcomes t log ≤ 1
+one_outcome parent t [] start = omega
+one_outcome parent t (Answer u n ∷ log) (append _ _ earlier next) =
+  let pending = ask_again_waits parent (fold log) u (answer_by_ask next) in
+  let none : outcomes u log ≡ 0 = rw (pending.1) (waiting parent log earlier pending.0) in
+  let before : outcomes t log ≤ 1 = one_outcome parent t log earlier in
+  grind (none, before)
+one_outcome parent t (Failed u ∷ log) (append _ _ earlier next) =
+  let pending = ask_again_waits parent (fold log) u (failed_by_ask next) in
+  let none : outcomes u log ≡ 0 = rw (pending.1) (waiting parent log earlier pending.0) in
+  let before : outcomes t log ≤ 1 = one_outcome parent t log earlier in
+  grind (none, before)
+one_outcome parent t (Input ∷ log) (append _ _ earlier _) = omega (one_outcome parent t log earlier)
+one_outcome parent t (Asked u ∷ log) (append _ _ earlier _) = omega (one_outcome parent t log earlier)
+one_outcome parent t (Started c ∷ log) (append _ _ earlier _) = omega (one_outcome parent t log earlier)
+one_outcome parent t (Finished c ∷ log) (append _ _ earlier _) = omega (one_outcome parent t log earlier)
+one_outcome parent t (Reported u ∷ log) (append _ _ earlier _) = omega (one_outcome parent t log earlier)
+
+-- ## Calls Run in order, each Started once and finished once
+
+-- The starts and results since the last Answer, newest first.
+abbrev pub calls_trace : List Record → List Record
+calls_trace [] = []
+calls_trace (Answer u n ∷ rest) = []
+calls_trace (Started c ∷ rest) = Started c ∷ calls_trace rest
+calls_trace (Finished c ∷ rest) = Finished c ∷ calls_trace rest
+calls_trace (Input ∷ rest) = calls_trace rest
+calls_trace (Asked u ∷ rest) = calls_trace rest
+calls_trace (Failed u ∷ rest) = calls_trace rest
+calls_trace (Reported u ∷ rest) = calls_trace rest
+
+-- Calls 0 to n - 1, each Started and then finished, newest first.
+abbrev pub done : ℕ → List Record
+done zero = []
+done (suc n) = Finished n ∷ Started n ∷ done n
+
+abbrev pub expected : State → List Record
+expected s = cond s.has_started (Started s.next_call ∷ done s.next_call) (done s.next_call)
+
+abbrev pub Ordered : List Record → Type 0
+Ordered log = (calls_trace log ≡ expected (fold log)) × ((fold log).has_started ≡ true → (fold log).started_call ≡ (fold log).next_call)
+
+pub started_by_run : {parent : Bool} {log : List Record} {c : ℕ} → Next parent log (Started c) → (t : ℕ) × (step parent (fold log) ≡ Run t c false)
+started_by_run (start_call t _ h) = (t, h)
+
+pub result_by_run : {parent : Bool} {log : List Record} {c : ℕ} → Next parent log (Finished c) → (t : ℕ) × (step parent (fold log) ≡ Run t c true)
+result_by_run (end_call t _ h) = (t, h)
+
+pub run_facts : (parent : Bool) (s : State) (t c : ℕ) (again : Bool) → step parent s ≡ Run t c again
+  → (c ≡ s.next_call) × ((s.has_started && eqb s.started_call s.next_call) ≡ again) × (ltb s.next_call s.calls ≡ true)
+run_facts parent s t c again h = (grind_qf (h), grind_qf (h), grind_qf (h))
+
+pub flag_off : (b : Bool) (x y : ℕ) → (b ≡ true → x ≡ y) → (b && eqb x y) ≡ false → b ≡ false
+flag_off false x y _ _ = refl
+flag_off true x y same off = absurd (grind (same refl, off))
+
+pub flag_on : (b : Bool) (x y : ℕ) → (b && eqb x y) ≡ true → (b ≡ true) × (x ≡ y)
+flag_on false x y on = absurd (grind_qf (on))
+flag_on true x y on = (refl, grind (on))
+
+pub ordered : (parent : Bool) (log : List Record) → Reach parent log → Ordered log
+ordered parent [] start = (refl, λ h. absurd (grind_qf (h)))
+ordered parent (Started c ∷ log) (append _ _ earlier next) =
+  let s = fold log in
+  let facts = run_facts parent s (started_by_run next).0 c false (started_by_run next).1 in
+  let before = ordered parent log earlier in
+  let off : s.has_started ≡ false = flag_off s.has_started s.started_call s.next_call before.1 facts.1 in
+  let trace : calls_trace log ≡ done s.next_call = rw off at before.0 in
+  (rw (trace, facts.0) refl, λ _. facts.0)
+ordered parent (Finished c ∷ log) (append _ _ earlier next) =
+  let s = fold log in
+  let facts = run_facts parent s (result_by_run next).0 c true (result_by_run next).1 in
+  let before = ordered parent log earlier in
+  let on = flag_on s.has_started s.started_call s.next_call facts.1 in
+  let trace : calls_trace log ≡ Started s.next_call ∷ done s.next_call = rw on.0 at before.0 in
+  (rw (trace, facts.0) refl, λ h. absurd (grind_qf (h)))
+ordered parent (Answer u n ∷ log) (append _ _ earlier next) = (refl, λ h. absurd (grind_qf (h)))
+ordered parent (Input ∷ log) (append _ _ earlier next) = ordered parent log earlier
+ordered parent (Asked u ∷ log) (append _ _ earlier next) = ordered parent log earlier
+ordered parent (Failed u ∷ log) (append _ _ earlier next) = ordered parent log earlier
+ordered parent (Reported u ∷ log) (append _ _ earlier next) = ordered parent log earlier
+
+abbrev pub starts : ℕ → List Record → ℕ
+starts c [] = 0
+starts c (Started d ∷ rest) = cond (eqb c d) 1 0 + starts c rest
+starts c (Finished d ∷ rest) = starts c rest
+starts c (Input ∷ rest) = starts c rest
+starts c (Asked u ∷ rest) = starts c rest
+starts c (Answer u n ∷ rest) = starts c rest
+starts c (Failed u ∷ rest) = starts c rest
+starts c (Reported u ∷ rest) = starts c rest
+
+abbrev pub finishes : ℕ → List Record → ℕ
+finishes c [] = 0
+finishes c (Finished d ∷ rest) = cond (eqb c d) 1 0 + finishes c rest
+finishes c (Started d ∷ rest) = finishes c rest
+finishes c (Input ∷ rest) = finishes c rest
+finishes c (Asked u ∷ rest) = finishes c rest
+finishes c (Answer u n ∷ rest) = finishes c rest
+finishes c (Failed u ∷ rest) = finishes c rest
+finishes c (Reported u ∷ rest) = finishes c rest
+
+pub starts_done : (c n : ℕ) → starts c (done n) ≡ cond (ltb c n) 1 0
+starts_done c zero = grind
+starts_done c (suc n) = grind (starts_done c n)
+
+pub finishes_done : (c n : ℕ) → finishes c (done n) ≡ cond (ltb c n) 1 0
+finishes_done c zero = grind
+finishes_done c (suc n) = grind (finishes_done c n)
+
+pub expected_counts : (c : ℕ) (s : State) (b : Bool) → s.has_started ≡ b
+  → (starts c (expected s) ≤ 1) × (finishes c (expected s) ≤ 1) × (finishes c (expected s) ≤ starts c (expected s))
+expected_counts c s true hb = rw hb (grind (starts_done c s.next_call, finishes_done c s.next_call))
+expected_counts c s false hb = rw hb (grind (starts_done c s.next_call, finishes_done c s.next_call))
+
+-- Within one Answer, each call is Started at most once.
+pub started_once : (parent : Bool) (c : ℕ) (log : List Record) → Reach parent log → starts c (calls_trace log) ≤ 1
+started_once parent c log reach =
+  rw ((ordered parent log reach).0) ((expected_counts c (fold log) (fold log).has_started refl).0)
+
+-- Within one Answer, each call is finished at most once, and only after it was Started.
+pub finished_after_start : (parent : Bool) (c : ℕ) (log : List Record) → Reach parent log
+  → (finishes c (calls_trace log) ≤ 1) × (finishes c (calls_trace log) ≤ starts c (calls_trace log))
+finished_after_start parent c log reach =
+  let counts = expected_counts c (fold log) (fold log).has_started refl in
+  rw ((ordered parent log reach).0) (counts.1, counts.2)
+
+-- A call that runs is one of the Answer's calls.
+pub runs_only_answered_calls : (parent : Bool) (log : List Record) (t c : ℕ) (again : Bool)
+  → step parent (fold log) ≡ Run t c again → c < (fold log).calls
+runs_only_answered_calls parent log t c again h =
+  let facts = run_facts parent (fold log) t c again h in grind (facts.0, facts.2)
