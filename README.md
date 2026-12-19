@@ -42,6 +42,8 @@ rattle-agent wait --state STATE demo && rattle-agent show --state STATE demo
 
 The agent sends `RATTLE_AGENT_API_KEY` as a bearer token and as `x-api-key`. The base URL may be `http://` or `https://`. For `https://`, the agent checks the server's certificate against the Mozilla roots, plus the PEM certificates that `RATTLE_AGENT_CA_FILE` names, if any. TLS needs the kernel's `tls` module. With Ollama Cloud, the base URL is `https://ollama.com/v1`, and both APIs work. Bash commands run as transient systemd user units, so the agent needs a user session bus.
 
+A program that supervises sessions reads them with `rattle-agent status --state STATE [SESSION...]`, which prints one JSON line per session. `state` is `working` or `idle`, and `served` says whether a server runs on the state folder. `failed` gives the last turn's failure, and `activity` is the time of the journal's last change, in milliseconds. The command reads the journals without the server.
+
 ## Other agents on the machine
 
 `peer_search` finds pest sessions, pi sessions that the pi-intercom broker knows, and live Claude Code sessions. `send` reaches them as `pi:NAME` and `claude:NAME`. Each message tells its reader how to answer, with a command such as this one:

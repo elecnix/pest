@@ -11,6 +11,7 @@ mod scan;
 mod session;
 mod shard;
 mod state;
+mod status;
 mod sys;
 mod tools;
 mod units;
@@ -36,7 +37,8 @@ const USAGE: &str = "usage:
   rattle-agent deliver --state DIR --from ADDRESS SESSION TEXT
   rattle-agent wait   --state DIR SESSION [--timeout SECONDS]
   rattle-agent show   --state DIR SESSION
-  rattle-agent list   --state DIR";
+  rattle-agent list   --state DIR
+  rattle-agent status --state DIR [SESSION...]";
 
 struct Options {
     flags: Vec<(String, String)>,
@@ -92,6 +94,7 @@ fn main() {
         "wait" => wait(&store, &options),
         "show" => show(&store, &options),
         "list" => list(&store),
+        "status" => status_command(&store, &options),
         _ => fail(USAGE),
     };
     if let Err(e) = result {
@@ -184,30 +187,7 @@ fn deliver(store: &Store, options: &Options) -> io::Result<()> {
 }
 
 /// Reads a journal without changing it, as a reader beside the server must.
-fn read_journal(store: &Store, id: &str) -> io::Result<Journal> {
-    let file = File::open(store.dir(id).join("journal"))?;
-    let end = file.metadata()?.len();
-    let mut journal = Journal { file, end };
-    // The last record may still be in writing: keep only those that count.
-    let mut counted = 0;
-    journal.scan(|p| counted = p.offset + journal::HEADER as u64 + p.length as u64)?;
-    journal.end = counted;
-    Ok(journal)
-}
-
-fn fold_of(journal: &Journal) -> io::Result<Fold> {
-    let mut fold = Fold::default();
-    journal.walk(|place| {
-        let mut head = [0u8; 6];
-        let n = (place.length as usize).min(6);
-        journal.file.read_exact_at(&mut head[..n], place.payload_offset())?;
-        if let Some(r) = Record::read(place.kind, &head[..n]) {
-            fold.add(r);
-        }
-        Ok(true)
-    })?;
-    Ok(fold)
-}
+use status::{fold_of, read_journal};
 
 fn wait(store: &Store, options: &Options) -> io::Result<()> {
     let [id] = options.words.as_slice() else { fail(USAGE) };
@@ -236,17 +216,7 @@ fn wait(store: &Store, options: &Options) -> io::Result<()> {
 fn show_last(_store: &Store, meta: &Meta, journal: &Journal) -> io::Result<()> {
     let mut buffers = answer::Buffers::new();
     let mut out = io::stdout();
-    let mut failed: Option<String> = None;
-    journal.walk(|place| {
-        if place.kind == Kind::Failed {
-            let mut p = vec![0u8; place.length as usize];
-            journal.file.read_exact_at(&mut p, place.payload_offset())?;
-            failed = Some(String::from_utf8_lossy(&p[4..]).into_owned());
-        } else if place.kind == Kind::Answer {
-            failed = None;
-        }
-        Ok(true)
-    })?;
+    let failed = status::last_failure(journal)?;
     if let Some(why) = failed {
         return Err(io::Error::other(format!("the last turn failed: {why}")));
     }
@@ -297,6 +267,22 @@ fn show(store: &Store, options: &Options) -> io::Result<()> {
     let fold = fold_of(&journal)?;
     println!("next: {:?}", fold.step(!meta.parent.is_empty()));
     Ok(())
+}
+
+/// One JSON line for each session named, or for every session.
+fn status_command(store: &Store, options: &Options) -> io::Result<()> {
+    let served = status::served(store);
+    let metas: Vec<Meta> = if options.words.is_empty() {
+        store.ids()?.iter().filter_map(|id| Meta::read(&store.dir(id)).ok()).collect()
+    } else {
+        options.words.iter().map(|w| store.resolve(w).map_err(io::Error::other)).collect::<io::Result<_>>()?
+    };
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    for meta in metas {
+        out.write_all(&json::write(&status::status(store, &meta, served)?))?;
+        out.write_all(b"\n")?;
+    }
+    out.flush()
 }
 
 fn list(store: &Store) -> io::Result<()> {
