@@ -19,6 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # The agent sends HTTPS through kernel TLS, and the kernel loads its tls module on demand only for a
+      # process with CAP_NET_ADMIN, so the tests load it the way the README tells a machine to.
+      - name: Load the kernel's tls module
+        run: sudo modprobe tls
       - name: Test the agent
         working-directory: proto
         run: cargo test --release

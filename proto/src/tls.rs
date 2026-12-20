@@ -44,6 +44,36 @@ struct Msghdr {
 unsafe extern "C" {
     fn setsockopt(fd: i32, level: i32, name: i32, value: *const u8, len: u32) -> i32;
     fn recvmsg(fd: i32, message: *mut Msghdr, flags: i32) -> isize;
+    fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
+    fn close(fd: i32) -> i32;
+}
+
+const AF_INET: i32 = 2;
+const SOCK_STREAM: i32 = 1;
+const ENOENT: i32 = 2;
+
+/// What the agent says when the kernel has no `tls` module loaded. The kernel loads a TCP upper layer on demand
+/// only for a process that holds CAP_NET_ADMIN, so an agent that runs as its user finds the module only when the
+/// machine loaded it already.
+const KERNEL_TLS_MISSING: &str = "the kernel's tls module is not loaded, and the agent sends HTTPS through kernel TLS. Load it with `sudo modprobe tls`, and at every boot with `echo tls | sudo tee /etc/modules-load.d/tls.conf`";
+
+/// The error of the `TCP_ULP` option: a missing module names the commands that load it.
+fn ulp_error(error: io::Error) -> io::Error {
+    if error.raw_os_error() == Some(ENOENT) { io::Error::other(KERNEL_TLS_MISSING) } else { error }
+}
+
+/// Whether the kernel can take a TLS session. It asks for the `tls` upper layer on a socket that has no
+/// connection: a missing module answers ENOENT before the kernel looks at the socket's state, and a loaded one
+/// answers that the socket is not connected.
+pub fn kernel_ready() -> io::Result<()> {
+    let fd = unsafe { socket(AF_INET, SOCK_STREAM, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let result = unsafe { setsockopt(fd, SOL_TCP, TCP_ULP, b"tls".as_ptr(), 3) };
+    let error = io::Error::last_os_error();
+    unsafe { close(fd) };
+    if result < 0 && error.raw_os_error() == Some(ENOENT) { Err(ulp_error(error)) } else { Ok(()) }
 }
 
 /// The configuration that every connection shares: the Mozilla roots, and the certificates of
@@ -152,7 +182,7 @@ impl Handshake {
             other => return Err(io::Error::other(format!("the kernel cannot take TLS version {other:?}"))),
         };
         let secrets = self.connection.dangerous_extract_secrets().map_err(io::Error::other)?;
-        check(unsafe { setsockopt(fd, SOL_TCP, TCP_ULP, b"tls".as_ptr(), 3) })?;
+        check(unsafe { setsockopt(fd, SOL_TCP, TCP_ULP, b"tls".as_ptr(), 3) }).map_err(ulp_error)?;
         let tx = crypto_info(version, secrets.tx.0, &secrets.tx.1)?;
         check(unsafe { setsockopt(fd, SOL_TLS, TLS_TX, tx.as_ptr(), tx.len() as u32) })?;
         let rx = crypto_info(version, secrets.rx.0, &secrets.rx.1)?;
@@ -250,6 +280,21 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::os::fd::AsRawFd;
+
+    #[test]
+    fn a_missing_module_names_its_fix() {
+        let said = ulp_error(io::Error::from_raw_os_error(2)).to_string();
+        assert!(said.contains("sudo modprobe tls"), "{said}");
+        assert!(said.contains("/etc/modules-load.d/tls.conf"), "{said}");
+        // Any other refusal keeps its own words.
+        assert_eq!(ulp_error(io::Error::from_raw_os_error(107)).raw_os_error(), Some(107));
+    }
+
+    #[test]
+    fn the_probe_finds_the_module_this_machine_loaded() {
+        // The kTLS tests below need the module too, so a machine that runs them has it.
+        kernel_ready().unwrap();
+    }
 
     fn server(version: &'static rustls::SupportedProtocolVersion) -> (u16, RootCertStore, std::thread::JoinHandle<Vec<u8>>) {
         let key = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();

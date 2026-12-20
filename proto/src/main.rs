@@ -134,6 +134,9 @@ fn serve(store: Store, options: &Options) -> io::Result<()> {
     if lock.try_lock().is_err() {
         return Err(io::Error::other("another rattle-agent serves this state folder"));
     }
+    // A server that cannot reach an https:// model fails every turn of every session that names one, so it
+    // refuses to start, with the commands that fix it, rather than failing each turn.
+    tls::kernel_ready()?;
     let limit = sys::raise_file_limit();
     let count: usize = options.get("shards").and_then(|s| s.parse().ok()).unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4));
     let store = Arc::new(store);
