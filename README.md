@@ -42,7 +42,11 @@ rattle-agent wait --state STATE demo && rattle-agent show --state STATE demo
 
 The agent sends the session's key as a bearer token and as `x-api-key`. `--key-file FILE` takes the key from the file's first line, `--key-env VAR` from a variable of the server's environment, and the default is `RATTLE_AGENT_API_KEY`.
 
-The base URL may be `http://` or `https://`. For `https://`, the agent checks the server's certificate against the Mozilla roots, plus the PEM certificates that `RATTLE_AGENT_CA_FILE` names, if any. TLS needs the kernel's `tls` module. With Ollama Cloud, the base URL is `https://ollama.com/v1`, and both APIs work. Bash commands run as transient systemd user units, so the agent needs a user session bus.
+The base URL may be `http://` or `https://`. For `https://`, the agent checks the server's certificate against the Mozilla roots, plus the PEM certificates that `RATTLE_AGENT_CA_FILE` names, if any.
+
+TLS runs through the kernel's `tls` module, which the kernel loads on demand only for a process with `CAP_NET_ADMIN`. On a machine that hasn't loaded it, `serve` refuses to start and names the fix: `sudo modprobe tls` now, and `echo tls | sudo tee /etc/modules-load.d/tls.conf` for every boot.
+
+With Ollama Cloud, the base URL is `https://ollama.com/v1`, and both APIs work. Bash commands run as transient systemd user units, so the agent needs a user session bus.
 
 ## Named models
 
