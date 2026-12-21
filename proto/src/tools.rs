@@ -317,7 +317,7 @@ fn write(meta: &Meta, journal: &Journal, call: &CallRef, buffers: &mut Buffers) 
     let full = resolve_path(meta, &path);
     let parent = full.parent().ok_or("the path has no folder")?.to_path_buf();
     fs::create_dir_all(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    let temporary = parent.join(format!(".{}.rattle-{}-{}", full.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(), call.turn, call.call));
+    let temporary = parent.join(format!(".{}.pest-{}-{}", full.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(), call.turn, call.call));
     let mut file = File::create(&temporary).map_err(|e| format!("{}: {e}", temporary.display()))?;
     let mut written = 0u64;
     let present = argument(journal, meta.api, call, "content", Mode::Text, buffers, &mut |p| {
@@ -450,7 +450,7 @@ pub fn job(store: &Store, meta: &Meta, journal: &Journal, call: &CallRef, buffer
                 let body = argument_text(journal, meta.api, call, "text", 900 << 10, buffers)?.ok_or("text is required")?;
                 let state = fs::canonicalize(&store.root).unwrap_or_else(|_| store.root.clone());
                 let text = format!(
-                    "Message from pest agent {} ({}). Reply with: rattle-agent deliver --state {} --from ADDRESS {} 'TEXT', where ADDRESS is pi:YOUR_SESSION or claude:YOUR_SESSION.\n\n{body}",
+                    "Message from pest agent {} ({}). Reply with: pest deliver --state {} --from ADDRESS {} 'TEXT', where ADDRESS is pi:YOUR_SESSION or claude:YOUR_SESSION.\n\n{body}",
                     meta.name,
                     meta.id,
                     state.display(),

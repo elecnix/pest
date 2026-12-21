@@ -62,18 +62,18 @@ impl Meta {
         })
     }
 
-    /// The session's API key: the first line of its key file, else its variable, else `RATTLE_AGENT_API_KEY`.
+    /// The session's API key: the first line of its key file, else its variable, else `PEST_API_KEY`.
     pub fn key(&self) -> io::Result<Option<String>> {
         if !self.key_file.is_empty() {
             let text = std::fs::read_to_string(&self.key_file).map_err(|e| io::Error::other(format!("{}: {e}", self.key_file)))?;
             let key = text.lines().next().unwrap_or("").trim().to_string();
             return Ok((!key.is_empty()).then_some(key));
         }
-        let name = if self.key_env.is_empty() { "RATTLE_AGENT_API_KEY" } else { self.key_env.as_str() };
+        let name = if self.key_env.is_empty() { "PEST_API_KEY" } else { self.key_env.as_str() };
         Ok(std::env::var(name).ok().filter(|k| !k.is_empty()))
     }
 
-    /// Whether `rattle-agent stop` stopped the session.
+    /// Whether `pest stop` stopped the session.
     pub fn stopped(dir: &Path) -> bool {
         dir.join("stopped").exists()
     }

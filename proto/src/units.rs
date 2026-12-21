@@ -53,7 +53,7 @@ pub struct Units {
 }
 
 pub fn unit_name(session: &str, turn: u32, call: u16) -> String {
-    format!("rattle-agent-{session}-{turn}-{call}.service")
+    format!("pest-{session}-{turn}-{call}.service")
 }
 
 impl Units {
@@ -76,7 +76,7 @@ impl Units {
                 match reader.next() {
                     Ok(message) => reading.on_message(message),
                     Err(e) => {
-                        eprintln!("rattle-agent: the bus failed: {e}");
+                        eprintln!("pest: the bus failed: {e}");
                         std::process::exit(70);
                     }
                 }

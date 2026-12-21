@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A scripted model server for the Rattle agent's tests.
+"""A scripted model server for pest's tests.
 
 It speaks two dialects on one port:
 

@@ -428,7 +428,7 @@ pub fn start_transient(bus: &mut Bus, unit: &Unit) -> io::Result<u32> {
         w.signature(sig);
         value(w);
     };
-    property(&mut w, "Description", "s", &|w| w.string(b"rattle-agent bash call"));
+    property(&mut w, "Description", "s", &|w| w.string(b"pest bash call"));
     property(&mut w, "ExecStart", "a(sasb)", &|w| {
         let calls = w.begin_array(8);
         w.align(8);
@@ -527,7 +527,7 @@ mod tests {
 
     #[test]
     fn unit_paths_escape() {
-        assert_eq!(unit_path("rattle-agent-ab.service"), "/org/freedesktop/systemd1/unit/rattle_2dagent_2dab_2eservice");
+        assert_eq!(unit_path("pest-ab.service"), "/org/freedesktop/systemd1/unit/pest_2dab_2eservice");
     }
 
     #[test]

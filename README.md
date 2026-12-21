@@ -34,15 +34,15 @@ cd rattle && bazel build //recovery:recovery //framing:framing
 Start the server, create a session, and give it a prompt:
 
 ```sh
-rattle-agent serve --state STATE &
-rattle-agent new --state STATE --name demo --api responses --model MODEL --base-url URL
-rattle-agent prompt --state STATE demo "list the files here"
-rattle-agent wait --state STATE demo && rattle-agent show --state STATE demo
+pest serve --state STATE &
+pest new --state STATE --name demo --api responses --model MODEL --base-url URL
+pest prompt --state STATE demo "list the files here"
+pest wait --state STATE demo && pest show --state STATE demo
 ```
 
-The agent sends the session's key as a bearer token and as `x-api-key`. `--key-file FILE` takes the key from the file's first line, `--key-env VAR` from a variable of the server's environment, and the default is `RATTLE_AGENT_API_KEY`.
+The agent sends the session's key as a bearer token and as `x-api-key`. `--key-file FILE` takes the key from the file's first line, `--key-env VAR` from a variable of the server's environment, and the default is `PEST_API_KEY`.
 
-The base URL may be `http://` or `https://`. For `https://`, the agent checks the server's certificate against the Mozilla roots, plus the PEM certificates that `RATTLE_AGENT_CA_FILE` names, if any.
+The base URL may be `http://` or `https://`. For `https://`, the agent checks the server's certificate against the Mozilla roots, plus the PEM certificates that `PEST_CA_FILE` names, if any.
 
 TLS runs through the kernel's `tls` module, which the kernel loads on demand only for a process with `CAP_NET_ADMIN`. On a machine that hasn't loaded it, `serve` refuses to start and names the fix: `sudo modprobe tls` now, and `echo tls | sudo tee /etc/modules-load.d/tls.conf` for every boot.
 
@@ -79,14 +79,14 @@ In each line of `status`, `state` is `working`, `idle` or `stopped`, and `served
 
 ## Tools that other programs serve
 
-`rattle-agent new --mcp-config FILE` gives a session the tools of the stdio servers that `FILE` names, in the `mcpServers` form of Claude Code's `--mcp-config`. pest lists their tools when it creates the session, and the model sees them as `mcp__SERVER__TOOL`. A server runs only while its session calls it, and its standard error goes to `mcp-SERVER.log` in the session's folder.
+`pest new --mcp-config FILE` gives a session the tools of the stdio servers that `FILE` names, in the `mcpServers` form of Claude Code's `--mcp-config`. pest lists their tools when it creates the session, and the model sees them as `mcp__SERVER__TOOL`. A server runs only while its session calls it, and its standard error goes to `mcp-SERVER.log` in the session's folder.
 
 ## Other agents on the machine
 
 `peer_search` finds pest sessions, pi sessions that the pi-intercom broker knows, and live Claude Code sessions. `send` reaches them as `pi:NAME` and `claude:NAME`. Each message tells its reader how to answer, with a command such as this one:
 
 ```sh
-rattle-agent deliver --state STATE --from pi:reviewer SESSION "the parser looks fine"
+pest deliver --state STATE --from pi:reviewer SESSION "the parser looks fine"
 ```
 
 pest looks for the broker under `PI_CODING_AGENT_DIR` and for the session registry under `CLAUDE_CONFIG_DIR`, like the harnesses themselves, and falls back to `~/.pi/agent` and `~/.claude`.
@@ -97,5 +97,5 @@ pest looks for the broker under `PI_CODING_AGENT_DIR` and for the session regist
 
 ```sh
 python3 mock/mock_server.py --port 18434 --cut-every 7 &
-python3 tests/chaos.py --agent proto/target/release/rattle-agent --state "$(mktemp -d)" --work "$(mktemp -d)" --sessions 40 --steps 3 --kills 15
+python3 tests/chaos.py --agent proto/target/release/pest --state "$(mktemp -d)" --work "$(mktemp -d)" --sessions 40 --steps 3 --kills 15
 ```

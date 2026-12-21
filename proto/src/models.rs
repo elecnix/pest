@@ -1,4 +1,4 @@
-//! Named models, so that `rattle-agent new --model NAME` needs no API, base URL or key on its command line.
+//! Named models, so that `pest new --model NAME` needs no API, base URL or key on its command line.
 //!
 //! The file is `$PEST_CONFIG`, or else `~/.config/pest/models.json`:
 //!
