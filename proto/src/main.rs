@@ -32,20 +32,20 @@ use shard::{Command, Mailbox, Shard};
 use state::Step;
 
 const USAGE: &str = "usage (--state defaults to $PEST_STATE, or else ~/.local/state/pest):
-  rattle-agent serve  --state DIR [--shards N]
-  rattle-agent new    --state DIR --name NAME [--id ID] [--model MODEL]
-                      [--api responses|messages --base-url URL [--key-env VAR] [--key-file FILE]]
-                      [--stream true|false] [--cwd DIR] [--description TEXT] [--count N]
-                      [--mcp-config FILE] [--prompt-file FILE | PROMPT]
-  rattle-agent prompt --state DIR SESSION TEXT
-  rattle-agent deliver --state DIR --from ADDRESS [--id NAME] SESSION TEXT|-
-  rattle-agent received --state DIR SESSION MESSAGE
-  rattle-agent stop   --state DIR SESSION
-  rattle-agent wait   --state DIR SESSION [--timeout SECONDS]
-  rattle-agent show   --state DIR SESSION
-  rattle-agent last   --state DIR SESSION
-  rattle-agent list   --state DIR
-  rattle-agent status --state DIR [SESSION...]";
+  pest serve  --state DIR [--shards N]
+  pest new    --state DIR --name NAME [--id ID] [--model MODEL]
+              [--api responses|messages --base-url URL [--key-env VAR] [--key-file FILE]]
+              [--stream true|false] [--cwd DIR] [--description TEXT] [--count N]
+              [--mcp-config FILE] [--prompt-file FILE | PROMPT]
+  pest prompt --state DIR SESSION TEXT
+  pest deliver --state DIR --from ADDRESS [--id NAME] SESSION TEXT|-
+  pest received --state DIR SESSION MESSAGE
+  pest stop   --state DIR SESSION
+  pest wait   --state DIR SESSION [--timeout SECONDS]
+  pest show   --state DIR SESSION
+  pest last   --state DIR SESSION
+  pest list   --state DIR
+  pest status --state DIR [SESSION...]";
 
 struct Options {
     flags: Vec<(String, String)>,
@@ -92,7 +92,7 @@ fn chosen_id(id: &str) -> bool {
 }
 
 fn fail(message: &str) -> ! {
-    eprintln!("rattle-agent: {message}");
+    eprintln!("pest: {message}");
     std::process::exit(2)
 }
 
@@ -132,7 +132,7 @@ fn main() {
 fn serve(store: Store, options: &Options) -> io::Result<()> {
     let lock = File::create(store.root.join("lock"))?;
     if lock.try_lock().is_err() {
-        return Err(io::Error::other("another rattle-agent serves this state folder"));
+        return Err(io::Error::other("another pest serves this state folder"));
     }
     // A server that cannot reach an https:// model fails every turn of every session that names one, so it
     // refuses to start, with the commands that fix it, rather than failing each turn.
@@ -155,7 +155,7 @@ fn serve(store: Store, options: &Options) -> io::Result<()> {
         let _ = fs::remove_file(entry?.path());
     }
     let ids = store.ids()?;
-    eprintln!("rattle-agent: serving {} sessions with {count} shards, up to {limit} descriptors", ids.len());
+    eprintln!("pest: serving {} sessions with {count} shards, up to {limit} descriptors", ids.len());
     for id in ids {
         mailboxes[shard::shard_of(&id, count)].post(Command::Advance(id));
     }
@@ -224,7 +224,7 @@ fn new(store: &Store, options: &Options) -> io::Result<()> {
     let created = store.create_with(&meta, &prompt, mcp.as_ref().map(|(setup, tools)| (setup.as_slice(), tools.as_slice())))?;
     // The same --id again finds the session the first call made, so a caller can retry a creation.
     if !created {
-        eprintln!("rattle-agent: session {} already exists, and keeps its first prompt", meta.id);
+        eprintln!("pest: session {} already exists, and keeps its first prompt", meta.id);
     }
     println!("{}", meta.id);
     }

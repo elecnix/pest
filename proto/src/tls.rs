@@ -77,13 +77,13 @@ pub fn kernel_ready() -> io::Result<()> {
 }
 
 /// The configuration that every connection shares: the Mozilla roots, and the certificates of
-/// `RATTLE_AGENT_CA_FILE` when it names a PEM file.
+/// `PEST_CA_FILE` when it names a PEM file.
 pub fn config() -> io::Result<Arc<ClientConfig>> {
     static CONFIG: OnceLock<Result<Arc<ClientConfig>, String>> = OnceLock::new();
     CONFIG
         .get_or_init(|| {
             let mut roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            if let Some(path) = std::env::var_os("RATTLE_AGENT_CA_FILE") {
+            if let Some(path) = std::env::var_os("PEST_CA_FILE") {
                 use rustls::pki_types::pem::PemObject;
                 let certificates = rustls::pki_types::CertificateDer::pem_file_iter(&path).map_err(|e| format!("{}: {e}", path.display()))?;
                 for certificate in certificates {

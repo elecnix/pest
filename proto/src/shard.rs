@@ -198,7 +198,7 @@ impl Shard {
     /// Takes the session as far as it can go without waiting.
     fn advance_with(&mut self, id: &str, attempt: u32) {
         if let Err(e) = self.try_advance(id, attempt) {
-            eprintln!("rattle-agent: session {id}: {e}");
+            eprintln!("pest: session {id}: {e}");
             // A session whose files fail is left alone until something wakes it again.
         }
     }
@@ -228,7 +228,7 @@ impl Shard {
                     let call_ref = match found {
                         Ok(c) => c,
                         Err(e) => {
-                            eprintln!("rattle-agent: session {id}: call {call} of turn {turn}: {e}");
+                            eprintln!("pest: session {id}: call {call} of turn {turn}: {e}");
                             return Ok(());
                         }
                     };
@@ -389,7 +389,7 @@ impl Shard {
             Ok(())
         })();
         if let Err(e) = result {
-            eprintln!("rattle-agent: session {}: {e}", done.session);
+            eprintln!("pest: session {}: {e}", done.session);
         }
         self.units.collect(&done.unit);
         let _ = fs::remove_file(self.store.dir(&done.session).join("out").join(format!("{}-{}", done.turn, done.call)));
@@ -410,7 +410,7 @@ impl Shard {
             tools::write_result(&mut journal, meta.api, &call_ref, &outcome, &mut self.buffers)
         })();
         if let Err(e) = result {
-            eprintln!("rattle-agent: session {session}: {e}");
+            eprintln!("pest: session {session}: {e}");
         }
         self.advance(session);
     }
@@ -656,16 +656,16 @@ impl Shard {
             Ok(()) => self.advance(&id),
             Err(Failure::Again(why)) => {
                 let delay = Duration::from_secs(1u64 << attempt.min(8)).min(MAX_DELAY);
-                eprintln!("rattle-agent: session {id}: turn {turn}: {why}; trying again in {}s", delay.as_secs());
+                eprintln!("pest: session {id}: turn {turn}: {why}; trying again in {}s", delay.as_secs());
                 self.busy.insert(id.clone(), Busy::Retry { attempt: attempt + 1 });
                 self.timers.insert((Instant::now() + delay, id));
             }
             Err(Failure::Stop(why)) => {
-                eprintln!("rattle-agent: session {id}: turn {turn} failed: {why}");
+                eprintln!("pest: session {id}: turn {turn} failed: {why}");
                 let mut payload = turn.to_le_bytes().to_vec();
                 payload.extend_from_slice(why.as_bytes());
                 if let Err(e) = journal.append(Kind::Failed, &payload) {
-                    eprintln!("rattle-agent: session {id}: {e}");
+                    eprintln!("pest: session {id}: {e}");
                 }
                 self.advance(&id);
             }

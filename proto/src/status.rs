@@ -67,7 +67,7 @@ pub fn served(store: &Store) -> bool {
 
 /// One session's state as a JSON object.
 ///
-/// `state` is `stopped` once `rattle-agent stop` ran, `working` while the session has a turn to ask, a call to run, a report to write or a message to
+/// `state` is `stopped` once `pest stop` ran, `working` while the session has a turn to ask, a call to run, a report to write or a message to
 /// read, and `idle` otherwise. `failed` gives the last turn's failure. `activity` is the time, in milliseconds
 /// since the epoch, of the journal's last change.
 pub fn status(store: &Store, meta: &Meta, served: bool) -> io::Result<Value> {

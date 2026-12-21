@@ -136,6 +136,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pest"
+version = "0.1.0"
+dependencies = [
+ "rcgen",
+ "rustls",
+ "webpki-roots",
+]
+
+[[package]]
 name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -170,15 +179,6 @@ name = "r-efi"
 version = "7.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b0ff379dd174eec5b2cab797063a2e7592dfcf0bf0323a50eeee724ee3537f13"
-
-[[package]]
-name = "rattle-agent"
-version = "0.1.0"
-dependencies = [
- "rcgen",
- "rustls",
- "webpki-roots",
-]
 
 [[package]]
 name = "rcgen"

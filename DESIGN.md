@@ -1,6 +1,6 @@
 # Design of pest
 
-pest is a headless coding agent: one program, `rattle-agent`, that serves many sessions from one process. Each session keeps its state on disk. The process keeps a few file descriptors and offsets for each session it is working on, and that is all it keeps. Killing the process at any instruction leaves every session in a state that the next start resumes from.
+pest is a headless coding agent: one program that serves many sessions from one process. Each session keeps its state on disk. The process keeps a few file descriptors and offsets for each session it is working on, and that is all it keeps. Killing the process at any instruction leaves every session in a state that the next start resumes from.
 
 ## Memory
 
@@ -91,8 +91,8 @@ At start, the agent reads each session's journal to its last record that counts,
 |---|---|---|
 | `read` | Reads a file, with an optional offset and limit, and gives at most 50 KiB. | Reading has no effect, so the agent runs it again. |
 | `write` | Writes the content to a temporary file and syncs it. It then renames the file over the path and syncs the directory. | Running it again leaves the same file. |
-| `bash` | Starts `bash -c COMMAND` as a transient systemd user unit named `rattle-agent-ID-CALL.service`, with its output in `out/CALL`. | Looks the unit up by name, then waits for it when it exists. A missing unit means it never started, so the agent starts it. |
-| `send` | To a pest session, writes the message to `PEER/inbox/FROM-CALL` through a temporary file and a rename. To `pi:NAME`, hands it to the pi-intercom broker. To `claude:NAME`, writes it as one JSON line to that Claude Code session's messaging socket. The message tells the other agent how to answer with `rattle-agent deliver`. | A pest session gets the message again under the same name, which replaces it. A pi or Claude Code session gets it again with the same message id, so it can tell the copy apart, though it may still show both. |
+| `bash` | Starts `bash -c COMMAND` as a transient systemd user unit named `pest-ID-CALL.service`, with its output in `out/CALL`. | Looks the unit up by name, then waits for it when it exists. A missing unit means it never started, so the agent starts it. |
+| `send` | To a pest session, writes the message to `PEER/inbox/FROM-CALL` through a temporary file and a rename. To `pi:NAME`, hands it to the pi-intercom broker. To `claude:NAME`, writes it as one JSON line to that Claude Code session's messaging socket. The message tells the other agent how to answer with `pest deliver`. | A pest session gets the message again under the same name, which replaces it. A pi or Claude Code session gets it again with the same message id, so it can tell the copy apart, though it may still show both. |
 | `peer_search` | Lists the pest sessions, the pi sessions that the pi-intercom broker knows and the live Claude Code sessions in their registry, whose name, description or folder contains the query. | Searching has no effect, so the agent repeats it. |
 | `spawn` | Creates a child session with a name and a first prompt. The parent then speaks to the child as its user: what the parent sends arrives as a prompt, and the child's answers and failures come back to the parent's inbox. | The child's id comes from the parent's id, the turn and the call, and the agent renames the child's folder into place, so a second try finds the same child. |
 | `mcp__SERVER__TOOL` | Calls a tool of one of the session's MCP servers, named at creation with `--mcp-config`. A worker starts the server if it isn't running, and the pool stops one that has had no call for a minute. | Calls it again, so a tool with an effect may run twice, as with `send` to another harness. |
